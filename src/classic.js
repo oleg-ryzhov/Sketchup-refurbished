@@ -135,9 +135,17 @@ function insertModel(txt, name) { // a saved model becomes one component, with i
 }
 // Hang a component on the cursor, ready to be put down.
 const placeDef = D => { const at_ = lerp(cam.eye, cam.target, 1); at_[2] = 0; Cmd.place({ v: [], e: [], f: [], i: [mkInst(D)], g: [], a: [] }, M4.mul(M4.inv(ctxM()), M4.move(at_)), at_); seeFaces(); }, mine = () => store.get('mine', {});
-// Saved as a small model of its own, together with a picture.
+// Only the shapes and the materials they use: a saved component has no use for the photo, scenes and
+// other settings of the model it came from.
+function slim(txt) {
+  const j = JSON.parse(txt), used = [...new Set(j.defs.flatMap(d => [...d.f.flatMap(f => [f[0], f[1]]), ...d.i.map(i => i.mat)]))].filter(n => j.mats?.[n - 1]), at = n => used.indexOf(n) + 1;
+  for (const d of j.defs) { for (const f of d.f) { f[0] = at(f[0]); f[1] = at(f[1]); } for (const i of d.i) i.mat = at(i.mat); }
+  return JSON.stringify({ app: j.app, v: j.v, units: j.units, defs: j.defs, curves: j.curves, mats: used.map(n => j.mats[n - 1]) });
+}
+// Saved as a small model of its own, together with a picture. Pieces saved by older versions are slimmed too.
 async function keepComponent() {
-  const i = selOf('i')[0]; if (!i) return toast('Select a group or component first.'); const r = await ask({ title: 'Save to my collection', text: 'It will be kept in this browser and offered in every model.', fields: [{ id: 'n', label: 'Name', value: iName(i) }], ok: 'Save component' }); if (!r?.n) return; const L = mine(), root = M.root, t = new Def('x', true); quiet(() => { t.I.add(mkInst(i.def)); }); const nm = i.def.name, c = i.def.comp; i.def.name = r.n; i.def.comp = true; let s; try { s = toJSON(t); } finally { i.def.name = nm; i.def.comp = c; M.root = root; }
+  const i = selOf('i')[0]; if (!i) return toast('Select a group or component first.'); const r = await ask({ title: 'Save to my collection', text: 'It will be kept in this browser and offered in every model.', fields: [{ id: 'n', label: 'Name', value: iName(i) }], ok: 'Save component' }); if (!r?.n) return; const L = mine(), root = M.root, t = new Def('x', true); quiet(() => { t.I.add(mkInst(i.def)); }); const nm = i.def.name, c = i.def.comp; i.def.name = r.n; i.def.comp = true; let s; try { s = slim(toJSON(t)); } finally { i.def.name = nm; i.def.comp = c; M.root = root; }
+  for (const n in L) try { L[n].j = slim(L[n].j); } catch { /* unreadable: leave it */ }
   L[r.n] = { j: s, t: thumb(i.def) }; toast(store.set('mine', L) ? 'Saved to my collection' : 'This browser has no room left for it.'); refreshWin('components');
 }
 // The Components window: in this model, my collection, then the library.

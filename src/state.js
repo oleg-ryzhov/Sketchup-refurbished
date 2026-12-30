@@ -28,12 +28,12 @@ const relook = () => { M.look++; redraw(); };
 // ── units ──
 // k = millimetres per unit.
 const UNITS = { mm: { k: 1, s: 'mm' }, cm: { k: 10, s: 'cm' }, m: { k: 1000, s: 'm' }, in: { k: 25.4, s: '"' }, ft: { k: 304.8, s: "'" } };
-// Fixed decimals without trailing zeros.
-const trimN = (v, p) => { const s = v.toFixed(p); return p ? s.replace(/\.?0+$/, '') : s; };
+// Fixed decimals without trailing zeros, and never "-0".
+const trimN = (v, p) => { let s = v.toFixed(p); if (p) s = s.replace(/\.?0+$/, ''); return s === '-0' ? '0' : s; };
 // A length in the units of the model, as shown to the person.
 function fmt(mm) {
   if (M.units === 'ft') { // feet and fractional inches
-    const sg = mm < 0 ? '-' : '', q = Math.round(Math.abs(mm) / 25.4 * 16), ft = Math.floor(q / 192), r = q - ft * 192, i = Math.floor(r / 16); let n = r % 16, d = 16;
+    const q = Math.round(Math.abs(mm) / 25.4 * 16), sg = mm < 0 && q ? '-' : '', ft = Math.floor(q / 192), r = q - ft * 192, i = Math.floor(r / 16); let n = r % 16, d = 16;
     while (n && n % 2 === 0) { n /= 2; d /= 2; }
     const ins = (i || !n ? i : '') + (n ? (i ? ' ' : '') + n + '/' + d : '');
     return sg + (ft ? ft + "'" + (r ? ' ' + ins + '"' : '') : ins + '"');

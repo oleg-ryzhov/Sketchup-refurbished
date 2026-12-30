@@ -293,6 +293,8 @@ function tris(f) {
   const L2 = f.loops.map(L => L.map(v => { P.push(v); return [dot(u, v.p), dot(w, v.p)]; }));
   return c.t = triangulate(L2).map(i => P[i]);
 }
+// Area under a transform: scaling by different amounts along the axes changes each direction differently.
+const areaIn = (f, m) => { const [u, w] = basis(plane(f).n); return faceArea(f) * len(cross(M4.dir(m, u), M4.dir(m, w))); };
 const faceArea = f => { let a = plane(f).a; for (let i = 1; i < f.loops.length; i++) a -= len(newell(f.loops[i])) / 2; return a; };
 // True when the whole outline lies in the plane, facing either way.
 const onPlane = (f, n, d) => { const c = plane(f); if (Math.abs(dot(c.n, n)) < 0.999) return false; for (const v of f.loops[0]) if (Math.abs(dot(n, v.p) - d) > PTOL) return false; return true; };
@@ -942,10 +944,11 @@ function makeInstance(d, ents, name, comp) {
   return addX(d, 'I', mkInst(D, M4.move(o), { name: comp ? '' : name }));
 }
 const everything = d => [...d.E, ...d.F, ...d.I, ...d.G, ...d.A];
-// Put a group's contents back into its parent. Unpainted faces take the group's own material.
+// Put a group's contents back into its parent. Unpainted faces and unpainted groups inside
+// take the group's own material.
 function explode(d, inst) {
   const s = snapshot(everything(inst.def));
-  if (inst.mat) for (const f of s.f) f.mat ||= inst.mat;
+  if (inst.mat) for (const x of [...s.f, ...s.i]) x.mat ||= inst.mat;
   delX(d, 'I', inst); return paste(d, s, inst.m);
 }
 // Not recorded in the journal: the new definition is not part of the model yet.

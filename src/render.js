@@ -336,7 +336,7 @@ function boxLines(bb, m) { const c = i => M4.pt(m, [bb[i & 1 ? 3 : 0], bb[i & 2 
 function selBoxes() { const w = ctxM(), r = []; for (const x of M.sel) if (x.k === 'i' && !x.def.empty) r.push(...boxLines(defBB(x.def), M4.mul(w, instM(x, w))).map(l => (x.lock && (l.lock = true), l))); return r; }
 // Where the section plane slices each triangle. Kept until the model or the plane changes.
 function cutEdges(items, c) {
-  const key = J.ver + c.join(); if (key === cutKey) return cutN; cutKey = key; const out = [];
+  const key = J.ver + ':' + M.look + ':' + c.join(); if (key === cutKey) return cutN; cutKey = key; const out = [];
   for (const i of items) for (const f of i.d.F) {
     if (!visible(f)) continue; const T = tris(f);
     for (let k = 0; k < T.length; k += 3) {

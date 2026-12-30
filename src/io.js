@@ -94,7 +94,7 @@ function importMesh(name, { P, F, k, C }) {
   if (!F.length) throw new Error('No faces were found in that file.'); if (F.length > 150000) throw new Error('That mesh has ' + F.length + ' faces, too many to edit comfortably. Simplify it first.');
   const D = new Def(name.replace(/\.\w+$/, '')), hold = J.cur; J.cur = null; const V = P.map(p => addV(D, mul(p, k)));
   const paints = new Map(); F.forEach((f, fi) => { const skin = C?.[fi] ? { mat: paintBy(C[fi], paints), back: paintBy(C[fi], paints) } : null;
-    const L = f.map(i => V[i]).filter((v, i, a) => v && v !== a[(i + 1) % a.length]); if (L.length < 3 || new Set(L).size < L.length || len(newell(L)) < 1e-9) return;
+    const L = f.map(i => V[i]).filter((v, i, a) => v && v !== a[(i + 1) % a.length]); if (L.length < 3 || new Set(L).size < L.length || !(len(newell(L)) >= 1e-9)) return;
     const c = norm(newell(L)), q = dot(c, L[0].p), parts = L.length > 3 && L.some(v => Math.abs(dot(c, v.p) - q) > PTOL) ? L.slice(2).map((v, i) => [L[0], L[i + 1], v]) : [L];
     for (const T3 of parts) { if (len(newell(T3)) < 1e-9) continue; for (let i = 0; i < T3.length; i++) addE(D, T3[i], T3[(i + 1) % T3.length]); addF(D, [T3], skin); }
   });
