@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sketch Up Refurbished</title>
+<meta name="claude:search" content="Sketch Up Refurbished is a small, quick 3D sketching program in a single page: draw lines and shapes, push and pull faces into solids, move, copy, paint and measure. It snaps to endpoints, midpoints, edges and axes, and accepts typed sizes. It has a classic early-2000s desktop look with bevelled toolbars. Also: lightweight CAD, push-pull modeler, 3D editor.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* STYLE */
+</style>
+</head>
+<body>
+<!-- Title bar, menu bar, main toolbar and tool column. Menus and buttons are filled in by ui.js and -->
+<!-- classic.js. -->
+<header id="bar"><i id="logo"></i><span id="fname">Untitled</span><button type="button" id="full" title="Full screen" aria-label="Full screen">□</button></header>
+<nav id="menu" aria-label="Menu"></nav>
+<div id="top" role="toolbar" aria-label="Main toolbar"></div>
+<div id="side" role="toolbar" aria-label="Tools"></div>
+<!-- The drawing area: #gl is the 3-D picture, #over the 2-D layer above it, which also takes the mouse. -->
+<main id="stage">
+  <div id="scenes" hidden></div>
+  <canvas id="gl"></canvas>
+  <canvas id="over" tabindex="0" aria-label="Drawing area"></canvas>
+  <div id="crumb" hidden></div>
+  <div id="play" hidden><button type="button">Pause</button><button type="button">Stop</button></div>
+  <div id="wins"></div>
+  <div id="toast" role="status" hidden></div>
+</main>
+<!-- Status bar: help text on the left, the measurements box on the right. -->
+<footer id="status"><span id="hint"></span><label><span id="vl">Length</span><input id="vcb" autocomplete="off" spellcheck="false" aria-label="Measurements"></label></footer>
+<!-- Shared by all dialogs and the welcome window. #print holds the picture that gets printed. -->
+<dialog id="dlg"></dialog>
+<img id="print" alt="">
+<script>
+'use strict';
+/* SCRIPT */
+</script>
+</body>
+</html>

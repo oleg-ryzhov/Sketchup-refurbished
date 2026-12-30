@@ -1,0 +1,148 @@
+/* style.css: the look of the program. The bevels come from light and dark borders (--hi, --lo, */
+/* --deep). */
+/* --face window color, --ink text, --bar and --bar2 title bars, --accent focus and selection. */
+:root{color-scheme:light;--face:#e4e0d3;--hi:#fbfaf4;--lo:#a59f8b;--deep:#6f6a59;--ink:#23251f;--bar:#4f6b2a;--bar2:#87a553;--accent:#008f99}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template:auto auto auto minmax(0,1fr) auto/auto minmax(0,1fr);background:var(--face);color:var(--ink);font:12px/1.35 Tahoma,"Segoe UI",Verdana,"DejaVu Sans",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+[hidden]{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:1px solid transparent;border-radius:0;padding:0}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+/* Menu bar and title bar. */
+#menu{grid-column:1/-1;display:flex;align-items:center;padding:1px 2px;overflow:hidden}
+#menu button{padding:3px 8px}
+#menu button:hover,#menu button.on{background:var(--bar);color:#fff}
+#bar{grid-column:1/-1;display:flex;align-items:center;gap:6px;height:25px;padding:0 3px 0 5px;background:linear-gradient(var(--bar2),var(--bar));color:#fff;font-weight:bold}
+#logo svg{width:18px;height:18px;display:block}
+#fname{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:1px 1px 0 rgba(0,0,0,.3)}
+#full{width:21px;height:19px;background:var(--face);color:var(--ink);border-color:var(--hi) var(--deep) var(--deep) var(--hi);line-height:1}
+#print{display:none}
+#play{position:absolute;z-index:3;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:4px;padding:5px;background:var(--face);border:1px solid;border-color:var(--hi) var(--deep) var(--deep) var(--hi)}
+#play button{padding:4px 14px;border-color:var(--hi) var(--deep) var(--deep) var(--hi)}
+/* The two other window looks only change the colors above. */
+body[data-look=blue]{--face:#ece9d8;--hi:#fff;--lo:#aca899;--deep:#716f64;--bar:#1c50b8;--bar2:#5a92ee;--accent:#e07b10}
+body[data-look=silver]{--face:#dcdee1;--hi:#fbfcfc;--lo:#a4a8ae;--deep:#6b7077;--bar:#59616b;--bar2:#98a1ab;--accent:#2f73c9}
+/* Toolbars. */
+#top,#side{gap:1px;padding:3px;border:1px solid;border-color:var(--hi) var(--lo) var(--lo) var(--hi)}
+#top{display:flex;flex-wrap:wrap;grid-column:1/-1;row-gap:2px}
+.bar{display:flex;gap:1px;padding-left:5px;margin-right:3px;border-left:3px double var(--lo)}
+#side{display:grid;grid-template-columns:auto auto;align-content:start;overflow:hidden auto;scrollbar-width:none}
+#top button,#side button{width:28px;height:28px;flex:none;display:grid;place-items:center}
+#top svg,#side svg{width:22px;height:22px;display:block}
+#top button:hover,#side button:hover{border-color:var(--hi) var(--lo) var(--lo) var(--hi)}
+#top button:active,#side button:active,#top button.on,#side button.on{border-color:var(--lo) var(--hi) var(--hi) var(--lo);background:#f3f0e4}
+hr{border:0;margin:2px;flex:none}
+#top hr{border-left:1px solid var(--lo);border-right:1px solid var(--hi)}
+#side hr{border-top:1px solid var(--lo);border-bottom:1px solid var(--hi);grid-column:1/-1}
+/* Drawing area with scene tabs, the "Editing" note and the short message. */
+#stage{position:relative;overflow:hidden;border:1px solid;border-color:var(--deep) var(--hi) var(--hi) var(--deep);background:#faf8f0}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+#scenes{position:absolute;z-index:2;top:0;left:0;right:0;display:flex;padding:2px 4px 0;gap:2px;pointer-events:none}
+#scenes button{pointer-events:auto;background:var(--face);border:1px solid;border-color:var(--hi) var(--deep) var(--lo) var(--hi);padding:3px 11px;border-radius:0 0 4px 4px}
+#scenes button:hover{background:var(--hi)}
+#scenes button.on{background:#fff;font-weight:bold}
+#crumb{position:absolute;z-index:2;left:8px;bottom:8px;background:#fffde8;border:1px solid var(--deep);padding:3px 8px;pointer-events:none}
+#toast{position:absolute;z-index:4;left:50%;bottom:26px;transform:translateX(-50%);max-width:min(90%,520px);background:var(--ink);color:#fff;padding:7px 14px;font-size:13px;pointer-events:none}
+/* Status bar and form fields. */
+#status{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:2px 4px;border-top:1px solid var(--hi)}
+#hint{flex:1;min-width:0;padding:3px 6px;border:1px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:23px}
+#status label{display:flex;align-items:center;gap:6px;flex:none}
+#vcb{width:150px}
+input:not([type=checkbox]):not([type=range]):not([type=color]),select,textarea{background:#fff;border:1px solid;border-color:var(--deep) var(--hi) var(--hi) var(--deep);padding:3px 5px;border-radius:0;-webkit-user-select:text;user-select:text}
+input,select,button{accent-color:var(--bar)}
+/* Menus, then floating windows. */
+.pop,.win,dialog{background:var(--face);border:1px solid;border-color:var(--hi) var(--deep) var(--deep) var(--hi);box-shadow:1px 1px 0 #3c3a30,3px 3px 6px rgba(40,38,28,.3)}
+.pop{position:fixed;z-index:20;padding:2px;min-width:190px;max-height:calc(100vh - 8px);overflow:auto}
+.pop button{display:flex;width:100%;padding:3px 10px 3px 2px;text-align:left;gap:4px}
+.pop button:hover,.pop button:focus-visible{background:var(--bar);color:#fff;outline:0}
+.pop i{width:18px;text-align:center;font-style:normal}
+.pop span{flex:1}
+.pop>.pop{box-shadow:1px 1px 0 #3c3a30}
+.pop kbd{font:inherit;opacity:.7;padding-left:18px}
+.pop hr{border-top:1px solid var(--lo);border-bottom:1px solid var(--hi);margin:3px 2px}
+#wins{position:absolute;inset:0;pointer-events:none;z-index:3}
+.win{position:absolute;width:236px;pointer-events:auto;max-height:calc(100% - 12px);display:flex;flex-direction:column}
+.win header{display:flex;align-items:center;background:var(--bar);color:#fff;padding:2px 2px 2px 7px;cursor:default;touch-action:none;flex:none}
+.win header b{flex:1}
+.win header button{width:20px;height:18px;background:var(--face);color:var(--ink);border-color:var(--hi) var(--deep) var(--deep) var(--hi);line-height:1}
+.win.help{width:310px}
+.win .body{padding:8px;overflow:auto}
+.win.shut .body{display:none}
+.win p{margin:0 0 6px}
+.win h3{font-size:12px;margin:0 0 5px}
+.win h3:not(:first-child){margin-top:9px}
+.win label{display:block;margin:3px 0}
+.kv{display:flex!important;align-items:center;justify-content:space-between;gap:10px;margin:4px 0;min-height:20px}
+.kv b{text-align:right;-webkit-user-select:text;user-select:text}
+.kv input[type=range]{width:120px}
+.kv input[type=text],.kv select{width:130px}
+/* Materials, then the component list, styles, outliner and instructor. */
+.sw{width:23px;height:23px;border:1px solid var(--deep);background-size:cover;display:inline-block}
+.sw.on{outline:2px solid var(--accent);outline-offset:1px}
+.sw.big{width:44px;height:32px}
+.cur{display:flex;gap:9px;align-items:center;margin-bottom:8px}
+.grid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-bottom:8px;justify-items:center}
+.row{display:flex;gap:6px;justify-content:flex-end;margin-top:9px}
+.row button{background:var(--face);border-color:var(--hi) var(--deep) var(--deep) var(--hi);padding:4px 11px}
+.row button:active{border-color:var(--deep) var(--hi) var(--hi) var(--deep)}
+.row .go{font-weight:bold}
+.li{display:flex;align-items:center;gap:7px;width:100%;padding:2px 6px 2px 3px;background:#f6f3e8;border-color:var(--lo);margin-bottom:2px}
+.li:hover{background:#fff}
+.li img{width:38px;height:38px}
+.li b{flex:1;text-align:left;font-weight:normal}
+.li span{color:var(--deep)}
+.win .body>input[type=text]{width:100%;margin-bottom:6px}
+.stys{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:8px}
+.stys button{border-color:var(--lo);padding:2px;font-size:10px}
+.stys button:hover{border-color:var(--accent)}
+.stys svg,.stys span{display:block;width:100%}
+.stys span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.kv output{width:30px;text-align:right}
+.kv output,.kv:has(output) input{flex:none}
+.kv:has(output) input[type=range]{width:88px}
+.kv input[type=text].key{width:34px;text-align:center}
+.tree{background:#fff;border:1px solid;border-color:var(--deep) var(--hi) var(--hi) var(--deep);min-height:90px;max-height:300px;overflow:auto;padding:2px}
+.tr{display:flex;white-space:nowrap}
+.tr .tw{width:15px;flex:none}
+.tr .nm{padding:1px 4px;text-align:left}
+.tr.on .nm{background:var(--bar);color:#fff}
+.tr.dim{opacity:.5}
+.guide .big svg{width:96px;height:96px;display:block;margin:2px auto 8px;background:#fff;border:1px solid var(--lo);padding:10px}
+.win ol{margin:0 0 8px;padding-left:18px}
+.win li{margin-bottom:3px}
+/* Welcome window. */
+.wel{width:min(640px,96vw)}
+.wh{display:flex;gap:12px;align-items:center;margin:-14px -16px 12px;padding:12px 16px;background:linear-gradient(90deg,var(--bar),var(--bar2));color:#fff}
+.wh svg{width:52px;height:52px;flex:none}
+.wh h2{font-size:18px;margin:0}
+.wh p{margin:2px 0 0}
+.wc{display:flex;gap:12px;align-items:stretch}
+.wc fieldset{flex:1.6;margin:0;border:1px solid var(--lo);background:#fff;padding:4px 10px 8px}
+.wc legend{font-weight:bold}
+dialog.wel label{display:grid;grid-template-columns:20px 1fr;align-items:center;margin:5px 0}
+.wel input{width:auto;margin:0}
+.wc label span{grid-column:2;color:var(--deep)}
+.tip{flex:1;background:#fffde8;border:1px solid var(--lo);padding:9px;display:flex;flex-direction:column}
+.tip p{flex:1;margin:6px 0}
+.tip button{align-self:start;border-color:var(--hi) var(--deep) var(--deep) var(--hi);background:var(--face);padding:3px 9px}
+.wel .row{flex-wrap:wrap;align-items:center}
+.wel .al{margin-right:auto!important}
+/* Layers, definition lists, dialogs. */
+.ly{display:flex;gap:4px;align-items:center;margin-bottom:3px}
+.ly input[type=text]{flex:1;min-width:0}
+.ly button{width:22px;height:22px;border-color:var(--hi) var(--deep) var(--deep) var(--hi)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0 0 6px}
+dt{font-weight:bold}
+dd{margin:0}
+dialog{padding:14px 16px;width:min(380px,92vw);color:inherit}
+dialog::backdrop{background:rgba(40,38,28,.25)}
+dialog h2{font-size:14px;margin:0 0 7px}
+dialog p{margin:0 0 10px;line-height:1.5}
+dialog label{display:block;margin:7px 0}
+dialog input,dialog textarea{display:block;width:100%;margin-top:3px}
+/* Larger buttons for fingers, print layout, narrow windows and phones. */
+@media(pointer:coarse){#top button,#side button{width:38px;height:38px}#top svg,#side svg{width:28px;height:28px}.pop button{padding-block:9px}input,select,textarea{font-size:16px!important}}
+@media print{body{display:block}body>*{display:none!important}body>#print{display:block!important;max-width:100%;max-height:95vh;margin:auto}}
+@media(max-width:760px){#top{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.bar{flex:none}}
+@media(max-width:560px){.wc{flex-direction:column}#bar{height:22px}#side{grid-template-columns:auto}#hint{white-space:normal;font-size:11px;max-height:36px}#vcb{width:104px}#menu button{padding:4px 5px}}

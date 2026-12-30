@@ -1,0 +1,35 @@
+// A small stand-in for the Playwright page API on top of WebKitWebDriver, so that the
+// same browser suite also runs in WebKit, the engine Safari is built on.
+import { spawn, execFileSync } from 'node:child_process'; import { writeFileSync } from 'node:fs';
+const K = { Escape: '\uE00C', Enter: '\uE007', Control: '\uE009', Shift: '\uE008', Alt: '\uE00A', Meta: '\uE03D', Delete: '\uE017', Backspace: '\uE003', ArrowUp: '\uE013', ArrowDown: '\uE015', ArrowLeft: '\uE012', ArrowRight: '\uE014', Space: ' ', PageUp: '\uE00E', PageDown: '\uE00F', Tab: '\uE004' };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// Starts a virtual screen and a WebKit browser on it, and returns an object that answers to the few
+// Playwright calls the suite uses.
+export async function webkit({ width, height, port }) {
+  const kids = [spawn('Xvfb', [':' + port, '-screen', '0', '1500x1000x24', '+extension', 'GLX'], { stdio: 'ignore' })]; await wait(700);
+  kids.push(spawn('WebKitWebDriver', ['--port=' + port], { stdio: 'ignore', env: { ...process.env, DISPLAY: ':' + port, LIBGL_ALWAYS_SOFTWARE: '1', WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1', NO_AT_BRIDGE: '1' } })); await wait(700);
+  let base = `http://127.0.0.1:${port}/session`;
+  // One request in the WebDriver protocol.
+  const call = async (m, path, body) => { const r = await fetch(base + path, { method: m, body: body && JSON.stringify(body) }), j = await r.json(); if (j.value?.error) throw new Error(j.value.error + ': ' + j.value.message); return j.value; };
+  const s = await call('POST', '', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: '/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser', args: ['--automation'] } } } }); base += '/' + s.sessionId;
+  await call('POST', '/timeouts', { script: 30000 }); await call('POST', '/window/rect', { width, height });
+  // Run a function in the page and return its result, or throw its error here.
+  const evaluate = async (f, a) => { const v = await call('POST', '/execute/async', { script: `const d=arguments[arguments.length-1];Promise.resolve().then(()=>(${f})(arguments[0])).then(v=>d({v}),e=>d({e:e.message+'\\n'+e.stack}));`, args: [a ?? null] }); if (v.e) throw new Error(v.e); return v.v ?? (v.v === null ? null : undefined); };
+  let mx = 0, my = 0; const mv = (x, y) => ({ type: 'pointerMove', duration: 0, x: Math.round(mx = x), y: Math.round(my = y), origin: 'viewport' }), dn = (b = 0) => ({ type: 'pointerDown', button: b }), up = (b = 0) => ({ type: 'pointerUp', button: b }), B = { left: 0, middle: 1, right: 2 };
+  const ptr = (...actions) => call('POST', '/actions', { actions: [{ type: 'pointer', id: 'm', parameters: { pointerType: 'mouse' }, actions }] }), keys = actions => call('POST', '/actions', { actions: [{ type: 'key', id: 'k', actions }] });
+  const kc = k => K[k] ?? (/^Digit\d$/.test(k) ? k.slice(5) : k);
+  // WebKitWebDriver releases the left button whichever one was pressed, so the middle and right ones go through X as real events
+  let off = 0, held = 0; const X = (...a) => execFileSync('xdotool', a.map(String), { env: { ...process.env, DISPLAY: ':' + port } }), xm = (x, y) => X('mousemove', Math.round(mx = x), Math.round(my = y) + off);
+  const mouse = { move: async (x, y) => { if (held) { xm(x, y); return wait(30); } return ptr(mv(x, y)); }, down: async o => { const b = B[o?.button || 'left']; if (!b) return ptr(dn()); xm(mx, my); await wait(30); X('mousedown', held = b + 1); await wait(30); }, up: async o => { const b = B[o?.button || 'left']; if (!b) return ptr(up()); X('mouseup', b + 1); held = 0; await wait(30); }, click: async (x, y, o) => { if (o?.button && o.button !== 'left') { await mouse.move(x, y); await mouse.down(o); return mouse.up(o); } return ptr(mv(x, y), dn(), up()); }, dblclick: (x, y) => ptr(mv(x, y), dn(), up(), dn(), up()), wheel: (dx, dy) => call('POST', '/actions', { actions: [{ type: 'wheel', id: 'w', actions: [{ type: 'scroll', x: Math.round(mx), y: Math.round(my), deltaX: dx, deltaY: dy, duration: 0, origin: 'viewport' }] }] }) };
+  const keyboard = { down: k => keys([{ type: 'keyDown', value: kc(k) }]), up: k => keys([{ type: 'keyUp', value: kc(k) }]), press: c => { const p = c.length > 1 ? c.split('+') : [c], a = p.map(kc); return keys([...a.map(value => ({ type: 'keyDown', value })), ...a.slice().reverse().map(value => ({ type: 'keyUp', value }))]); }, type: t => keys([...t].flatMap(value => [{ type: 'keyDown', value }, { type: 'keyUp', value }])) };
+  // Playwright's :text-is("…") and :has-text("…") selectors.
+  const find = 'const find = q => { const m = q.match(/^(.*?):(?:text-is|has-text)\\("(.*)"\\)$/); return m ? [...document.querySelectorAll(m[1])].filter(e => q.includes("text-is") ? e.textContent.trim() === m[2] : e.textContent.includes(m[2])) : [...document.querySelectorAll(q)]; };', each = (sel, body) => evaluate(`q => { ${find} const l = find(q); ${body} }`, sel);
+  const box = sel => evaluate(q => { const m = q.match(/^(.*?):(?:text-is|has-text)\("(.*)"\)$/), l = m ? [...document.querySelectorAll(m[1])].filter(e => q.includes('text-is') ? e.textContent.trim() === m[2] : e.textContent.includes(m[2])) : [...document.querySelectorAll(q)], r = l[0]?.getBoundingClientRect(); return r && r.width ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; }, sel);
+  return {
+    evaluate, mouse, keyboard, waitForTimeout: wait, goto: async u => { await call('POST', '/url', { url: u }); for (let i = 0, h = 0, same = 0; i < 40 && same < 6; i++) { const n = await evaluate(() => innerHeight); same = n === h ? same + 1 : 0; h = n; await wait(80); } off = await evaluate(() => outerHeight - innerHeight); await evaluate(() => { window.__err = []; addEventListener('error', e => __err.push(e.message + ' ' + e.error?.stack)); addEventListener('unhandledrejection', e => __err.push(String(e.reason))); const o = console.error; console.error = (...a) => { __err.push(a.map(x => x?.stack || x).join(' ')); o(...a); }; }); },
+    errors: () => evaluate(() => window.__err.splice(0)), locator: s => ({ boundingBox: () => box(s), isVisible: async () => !!(await box(s)), count: () => each(s, 'return l.length;'), allTextContents: () => each(s, 'return l.map(e => e.textContent);') }),
+    hover: async s => { const b = await box(s); await mouse.move(b.x + b.width / 2, b.y + b.height / 2); }, fill: (s, v) => each(s, `l[0].focus(); l[0].value = ${JSON.stringify(v)}; l[0].dispatchEvent(new Event('input', { bubbles: true })); l[0].dispatchEvent(new Event('change', { bubbles: true }));`),
+    click: async s => { await each(s, "l[0]?.scrollIntoView({ block: 'nearest' });"); const b = await box(s); if (!b) throw new Error('not visible: ' + s); await mouse.click(b.x + b.width / 2, b.y + b.height / 2); }, inputValue: s => evaluate(q => document.querySelector(q).value, s),
+    screenshot: async ({ path }) => writeFileSync(path, Buffer.from(await call('GET', '/screenshot'), 'base64')), close: async () => { try { await call('DELETE', ''); } catch { /* gone already */ } kids.reverse().forEach(k => k.kill()); }, info: s.capabilities,
+  };
+}
