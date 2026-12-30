@@ -86,7 +86,9 @@ function resetMats() {
   TEXTURES.forEach(([n, c, s, f], i) => { const cv = setLayer(i + 1, f); swatches[i + 1] ||= cv.toDataURL(); M.texSizes[2 * i + 2] = M.texSizes[2 * i + 3] = s; M.mats.push({ name: n, rgb: hex(c), a: 1, tex: i + 1 }); });
   M.mats.push({ name: 'Clear glass', rgb: hex('#a8d0d8'), a: .35, tex: 0 }, { name: 'Smoked glass', rgb: hex('#4a565c'), a: .55, tex: 0 }, { name: 'Water', rgb: hex('#5b9bb0'), a: .7, tex: 0 });
 }
-const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+// Only pictures that are inside the file (data:) or were picked by the person (blob:) are loaded. A web
+// address in a model from somebody else must not make the browser contact it.
+const loadImg = src => new Promise((ok, no) => { if (!/^(data:image\/|blob:)/i.test(src)) return no(new Error('That picture is not stored in the file.')); const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 // Turn a picture into a material. Its average color is used where textures are switched off.
 async function addTexture(name, src, size = 1000) {
   const used = Math.max(TEXTURES.length, ...M.mats.map(m => m.tex | 0)) + 1; if (used >= LAYERS_N()) throw new Error('This model already uses all 31 texture slots.');

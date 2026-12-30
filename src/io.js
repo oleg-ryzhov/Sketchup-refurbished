@@ -4,7 +4,11 @@
 // v  x, y, z of every vertex in one list      e  five numbers an edge: from, to, flags, curve, layer
 // f  [front, back, hidden, layer, loop, …]    i  instances    g  guides    a  annotations    u
 // textures
-function toJSON(top = M.root) {
+function toJSON(top = M.root) { return settled(() => writeJSON(top)); }
+// Live previews change the real model. settled runs fn on the model as it was before the unfinished
+// step, then puts the preview back, so that a file never holds something that was not accepted.
+function settled(fn) { const c = J.cur; if (!c?.length) return fn(); for (let i = c.length - 1; i >= 0; i--) apply(c[i], false); J.cur = null; try { return fn(); } finally { for (const o of c) apply(o, true); J.cur = c; } }
+function writeJSON(top) {
   const defs = [], seen = new Map(), curves = [], cid = new Map(); const R = x => Math.round(x * 1e7) / 1e7;
   const cv = c => { if (!c) return -1; if (!cid.has(c)) { cid.set(c, curves.length); curves.push([c.c ? c.c.map(R) : 0, R(c.r || 0)]); } return cid.get(c); };
   const go = d => {
@@ -26,21 +30,27 @@ function readDefs(j) {
     for (const [mat, back, hid, layer, ...L] of o.f) addF(d, L.map(l => l.map(i => V[i])), { mat, back, hid: !!hid, layer });
     if (o.u) { const F = [...d.F]; for (const [i, u] of o.u) if (F[i]) F[i].uv = { x: +u.x || 0, y: +u.y || 0, r: +u.r || 0, s: +u.s || 1 }; }
     for (const i of o.i || []) if (D[i.d]) d.I.add(mkInst(D[i.d], i.m, { name: String(i.name || ''), mat: i.mat | 0, layer: i.layer | 0, hid: !!i.hid, lock: !!i.lock }));
-    for (const g of o.g || []) d.G.add({ k: 'g', ...g }); for (const a of o.a || []) { const on = a.on; delete a.on; if (a.s != null) a.s = String(a.s); d.A.add(a); if (on) secIn = a; } d.ver++;
+    for (const g of o.g || []) d.G.add({ k: 'g', ...g }); for (const a of o.a || []) { const on = a.on; delete a.on; if (a.s != null) a.s = String(a.s); d.A.add(a); if (on && a.t === 'sec') secIn = a; } d.ver++;
   });
   return D;
 }
 let secIn = null;
-// Replace the open model with a saved one. Nothing is touched until the geometry has been read.
+// A camera from a file is used only when it is complete.
+const okCam = c => !!c && ['eye', 'target', 'up'].every(k => Array.isArray(c[k]) && c[k].length === 3 && c[k].every(Number.isFinite)) && c.fov > 0;
+// Replace the open model with a saved one. Everything is read and checked first, so a damaged file
+// leaves the open model as it is.
 async function fromJSON(txt) {
   const j = JSON.parse(txt); if (!['Sketch Up Refurbished', 'Boxwood'].includes(j.app) || !Array.isArray(j.defs)) throw new Error('This is not a Sketch Up Refurbished file.');
-  J.cur = null; secIn = null; const D = readDefs(j);
-  const sec = secIn; reset(); M.section = D[0].A.has(sec) ? sec : null; M.root = D[0]; if (UNITS[j.units]) M.units = j.units; M.prec = j.prec ?? 1; M.snapLen = j.snap !== false;
-  resetMats(); M.mats.length = 1; for (const m of j.mats || []) { if (m.src) { try { await addTexture(String(m.name), m.src, m.size); M.mats.at(-1).a = m.a; continue; } catch { /* unreadable picture: keep the colour */ } } M.mats.push({ name: String(m.name), rgb: m.rgb.map(Number), a: +m.a || 1, tex: m.tex | 0 }); }
-  if (j.layers?.length) M.layers = j.layers.map(l => ({ name: String(l.name), vis: !!l.vis })); M.scenes = (j.scenes || []).map(s => ({ ...s, name: String(s.name) })); if (j.cam) Object.assign(cam, j.cam); M.ax = Array.isArray(j.ax) && j.ax.length === 4 ? j.ax.map(v => v.map(Number)) : null; if (j.geo) Object.assign(M.geo, { lat: +j.geo.lat || 0, lon: +j.geo.lon || 0, city: String(j.geo.city || '') }); if (j.photo?.src) await usePhoto(j.photo); Object.assign(M.style, structuredClone(BASE), j.style); inkStyle(); syncAxes(); seeFaces(); M.shadows = !!j.shadows; Object.assign(M.sun, j.sun); if (j.play) Object.assign(play, { move: +j.play.move || 0, hold: +j.play.hold || 0 }); J.ver++; J.base++; relook();
+  abort(); secIn = null; const D = readDefs(j); try { defBB(D[0]); } catch { throw new Error('That file is damaged: its groups cannot be put together.'); }
+  const mats = (j.mats || []).map(m => ({ name: String(m?.name ?? 'Material'), rgb: Array.isArray(m?.rgb) && m.rgb.length === 3 ? m.rgb.map(x => +x || 0) : [200, 200, 200], a: +m?.a || 1, tex: m?.tex | 0, src: m?.src, size: +m?.size || 0 })), layers = (j.layers || []).map(l => ({ name: String(l.name), vis: !!l.vis }));
+  const scenes = (j.scenes || []).filter(s => okCam(s?.cam)).map(s => ({ ...s, name: String(s.name), style: cleanStyle(s.style), sun: cleanSun(s.sun) })), ax = Array.isArray(j.ax) && j.ax.length === 4 ? j.ax.map(v => v.map(Number)) : null;
+  const sec = secIn; reset(); M.section = D[0].A.has(sec) ? sec : null; M.root = D[0]; if (UNITS[j.units]) M.units = j.units; M.prec = [0, 1, 2, 3].includes(j.prec) ? j.prec : 1; M.snapLen = j.snap !== false;
+  resetMats(); M.mats.length = 1; for (const m of mats) { if (m.src) { try { await addTexture(m.name, m.src, m.size || 1000); M.mats.at(-1).a = m.a; continue; } catch { /* unreadable picture: keep the colour */ } } const tex = TEXTURES[m.tex - 1] ? m.tex : 0; M.mats.push({ name: m.name, rgb: m.rgb, a: m.a, tex, ...(tex && m.size > 0 && { size: M.texSizes[tex * 2] = M.texSizes[tex * 2 + 1] = m.size }) }); }
+  if (layers.length) M.layers = layers; M.scenes = scenes; if (okCam(j.cam)) Object.assign(cam, j.cam); M.ax = ax; if (j.geo) Object.assign(M.geo, { lat: +j.geo.lat || 0, lon: +j.geo.lon || 0, city: String(j.geo.city || '') }); if (j.photo?.src) try { await usePhoto(j.photo); } catch { M.photo = null; toast('The matched photo in this file could not be read.'); } Object.assign(M.style, cleanStyle(j.style)); inkStyle(); syncAxes(); seeFaces(); M.shadows = !!j.shadows; Object.assign(M.sun, cleanSun(j.sun)); if (j.play) Object.assign(play, { move: +j.play.move || 0, hold: +j.play.hold || 0 }); J.ver++; J.base++; relook();
 }
-// Empty everything: undo history, graphics buffers, model, selection, scenes and photo.
-function reset() { abort(); J.done.length = J.undone.length = 0; J.base++; J.ver++; bufs.forEach(b => { gl.deleteBuffer(b.fb); gl.deleteBuffer(b.eb); gl.deleteVertexArray(b.fv); gl.deleteVertexArray(b.ev); }); bufs.clear(); M.root = new Def('Model'); M.path = []; M.sel.clear(); M.hover = null; M.section = null; M.scenes = []; M.sceneAt = undefined; M.layers = [{ name: 'Layer 0', vis: true }]; M.ax = null; M.photo = null; M.faceMe = false; stopShow(); syncAxes(); cam.up = [0, 0, 1]; camPast.length = 0; M.dirty = false; M.file = ''; M.shadows = false; }
+// Empty everything: undo history, graphics buffers, model, selection, scenes and photo. The link to the
+// saved file goes too, so that Save can never write a different model over it.
+function reset() { abort(); J.done.length = J.undone.length = 0; J.base++; J.ver++; bufs.forEach(b => { gl.deleteBuffer(b.fb); gl.deleteBuffer(b.eb); gl.deleteVertexArray(b.fv); gl.deleteVertexArray(b.ev); }); bufs.clear(); M.root = new Def('Model'); M.path = []; M.sel.clear(); M.hover = null; M.section = null; M.scenes = []; M.sceneAt = undefined; M.layers = [{ name: 'Layer 0', vis: true }]; M.ax = null; M.photo = null; M.faceMe = false; stopShow(); syncAxes(); cam.up = [0, 0, 1]; camPast.length = 0; M.dirty = false; M.file = ''; M.handle = null; M.shadows = false; }
 
 let dlCap; // file saving when the page is hosted inside Claude rather than opened from disk
 const hosted = !!window.claude?.use; if (hosted) window.claude.use('downloads').then(d => { dlCap = d; }).catch(() => {});
@@ -109,10 +119,13 @@ const Export = {
   },
   png() { const c = shotCanvas(); return new Promise(ok => c.toBlob(b => ok(saveFile(baseName() + '.png', b)), 'image/png')); },
 };
+for (const k of ['stl', 'obj', 'daeText', 'png']) { const f = Export[k]; Export[k] = () => settled(f); }
 // ── autosave ──
 let saveT = 0; const KEY = 'refurb.autosave';
-// A copy goes into the browser's storage 1.5 seconds after the last change.
-const autosave = () => { clearTimeout(saveT); saveT = setTimeout(() => { if (J.cur) return autosave(); try { localStorage.removeItem('boxwood.autosave'); M.root.empty ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, JSON.stringify({ file: M.file, m: toJSON() })); } catch { /* storage full or blocked: files still work */ } }, 1500); };
+// A copy goes into the browser's storage 1.5 seconds after the last change. When it does not fit, the
+// last copy that did is kept and marked as old, and the person is told once.
+let saveOff = false; const OLD = KEY + '.old';
+const autosave = () => { clearTimeout(saveT); saveT = setTimeout(() => { if (J.cur) return autosave(); try { localStorage.removeItem('boxwood.autosave'); M.root.empty ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, JSON.stringify({ file: M.file, m: toJSON() })); localStorage.removeItem(OLD); saveOff = false; } catch (e) { if (!/quota/i.test(e.name) || saveOff) return; /* storage blocked: files still work */ saveOff = true; try { if (localStorage.getItem(KEY)) localStorage.setItem(OLD, '1'); } catch { /* full to the last byte */ } toast('This model is too big for automatic saving. Save it to a file.'); } }, 1500); };
 
 // ───────────────────────── sample pieces ─────────────────────────
 // Small helpers for building pieces in code: closed loops, rectangles, boxes, finding a face or a
@@ -129,8 +142,10 @@ const PARTS = {
   Window(d) { block(d, 0, 0, 0, 1200, 80, 1200, mat('White')); for (const x of [70, 635]) { drawSegs(d, loopS([[x, 0, 70], [x + 495, 0, 70], [x + 495, 0, 1130], [x, 0, 1130]]), { view: [0, 1, 0] }); const f = faceAt(d, [0, -1, 0], [x + 200, 0, 500]); pushPull(d, f, -50); const g = faceAt(d, [0, -1, 0], [x + 200, 50, 500]); if (g) g.mat = mat('Sky'); } },
 };
 const partDefs = {};
-// Made the first time it is needed. A copy already in the model is used again.
-function partDef(n) { const have = findDef(n); if (have) return have; if (partDefs[n]) return partDefs[n]; const d = new Def(n, true), h = J.cur; J.cur = null; PARTS[n](d); J.cur = h; d.ver++; return partDefs[n] = d; }
+// Built the first time it is needed and then kept. The model gets a copy, so that editing it leaves the
+// library as it is. A piece already in the model is used again.
+const partDef = n => findDef(n) || cloneDef(libPart(n));
+function libPart(n) { if (partDefs[n]) return partDefs[n]; const d = new Def(n, true), h = J.cur; J.cur = null; PARTS[n](d); J.cur = h; d.ver++; return partDefs[n] = d; }
 // All definitions in the model with the number of times each is placed.
 function usedDefs() { const s = new Map(), go = d => { for (const i of d.I) { s.set(i.def, (s.get(i.def) || 0) + 1); go(i.def); } }; go(M.root); return s; }
 const findDef = n => [...usedDefs().keys()].find(d => d.comp && d.name === n);

@@ -65,4 +65,4 @@ function thumb(D) {
   let a = Infinity, b = Infinity, x = -Infinity, y = -Infinity; for (const q of Q) for (const p of q.p) { a = Math.min(a, p[0]); x = Math.max(x, p[0]); b = Math.min(b, p[1]); y = Math.max(y, p[1]); } const c = document.createElement('canvas'), S = c.width = c.height = 96, g = c.getContext('2d'), z = 84 / Math.max(x - a, y - b, 1), X = p => (p - (a + x) / 2) * z + S / 2, Y = p => (p - (b + y) / 2) * z + S / 2; g.lineWidth = .7; g.lineJoin = 'round';
   Q.sort((p, q) => q.z - p.z); for (const q of Q) { g.fillStyle = g.strokeStyle = q.c; g.beginPath(); q.p.forEach((p, i) => (i ? g.lineTo : g.moveTo).call(g, X(p[0]), Y(p[1]))); g.closePath(); g.fill(); g.stroke(); } const s = c.toDataURL(); thumbs.set(D.id, { k, s }); return s;
 }
-const libThumb = {}; const libPic = n => libThumb[n] ||= thumb(libDef(n));
+const libThumb = {}; const libPic = n => libThumb[n] ||= thumb(DYN[n] ? dynDef(n) : libPart(n));

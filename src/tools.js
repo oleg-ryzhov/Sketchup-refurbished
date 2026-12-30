@@ -33,7 +33,8 @@ function finish(name) { // close a step: dimensions follow the points they were 
   if (J.cur?.length) for (const i of M.path) if (i.def.dyn) { setP(i.def, i.def, 'dyn', null); toast('Edited by hand, so this component is no longer dynamic.'); }
   const ok = commit(name); cleanState(); if (ok) M.dirty = true; changed(); return ok;
 }
-function doUndo() { tool.cancel?.(); if (undo()) toast('Undo ' + (J.undone.at(-1).label || '').toLowerCase()); cleanState(); M.dirty = true; changed(); }
+// An unfinished paste is itself the last step, so cancelling it is all that Undo should do then.
+function doUndo() { const held = tool === T.move && T.move.fresh; tool.cancel?.(); if (held) return toast('Paste cancelled'); if (undo()) toast('Undo ' + (J.undone.at(-1).label || '').toLowerCase()); cleanState(); M.dirty = true; changed(); }
 function doRedo() { tool.cancel?.(); if (redo()) toast('Redo ' + (J.done.at(-1).label || '').toLowerCase()); cleanState(); M.dirty = true; changed(); }
 function attempt(name, fn) { // run one modelling step; any failure leaves the model untouched
   begin(); try { const r = fn(ctxD()); if (typeof r === 'string') { abort(); toast(r); changed(); return null; } finish(name); return r ?? true; }
@@ -165,12 +166,15 @@ T.select = {
     add_ ? mix(l) : select(l);
   },
   inBox(a, b) {
-    const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y), win = b.x > a.x, { S, es } = snapData(), inn = i => S[i * 3 + 2] > 0 && S[i * 3] >= x0 && S[i * 3] <= x1 && S[i * 3 + 1] >= y0 && S[i * 3 + 1] <= y1;
-    const cut = (i, j) => { let t0 = 0, t1 = 1; const p = [S[i * 3], S[i * 3 + 1]], d = [S[j * 3] - p[0], S[j * 3 + 1] - p[1]]; for (const [k, lo, hi] of [[0, x0, x1], [1, y0, y1]]) { if (Math.abs(d[k]) < 1e-9) { if (p[k] < lo || p[k] > hi) return false; continue; } let s = (lo - p[k]) / d[k], t = (hi - p[k]) / d[k]; if (s > t) [s, t] = [t, s]; t0 = Math.max(t0, s); t1 = Math.min(t1, t); } return t0 <= t1; };
+    const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y), win = b.x > a.x, { S, es } = snapData(), front = i => cam.ortho || S[i * 3 + 2] > 1, inn = i => front(i) && S[i * 3] >= x0 && S[i * 3] <= x1 && S[i * 3 + 1] >= y0 && S[i * 3 + 1] <= y1;
+    // Where the end i of an edge shows on screen. An end behind the camera is first brought forward along
+    // the edge; in parallel projection nothing is behind.
+    const end = (i, j) => { if (front(i)) return [S[i * 3], S[i * 3 + 1]]; const a = S[i * 3 + 2], b = S[j * 3 + 2]; return toScreen(lerp(wpt(i), wpt(j), (1 - a) / (b - a))); };
+    const cut = (i, j) => { if (!front(i) && !front(j)) return false; let t0 = 0, t1 = 1; const p = end(i, j), q = end(j, i), d = [q[0] - p[0], q[1] - p[1]]; for (const [k, lo, hi] of [[0, x0, x1], [1, y0, y1]]) { if (Math.abs(d[k]) < 1e-9) { if (p[k] < lo || p[k] > hi) return false; continue; } let s = (lo - p[k]) / d[k], t = (hi - p[k]) / d[k]; if (s > t) [s, t] = [t, s]; t0 = Math.max(t0, s); t1 = Math.min(t1, t); } return t0 <= t1; };
     const ok = new Set(), part = new Set(), kids = new Map();
     for (const e of es) { const all = inn(e.a) && inn(e.b), any = all || cut(e.a, e.b); if (e.act) { if (all) ok.add(e.e); if (any) part.add(e.e); } else if (e.child) { const k = kids.get(e.child) || { all: true, any: false }; k.all &&= all; k.any ||= any; kids.set(e.child, k); } }
     const out = [...(win ? ok : part)]; for (const f of ctxD().F) if (visible(f) && (win ? f.es.every(e => ok.has(e)) : f.es.some(e => part.has(e)))) out.push(f); for (const [i, k] of kids) if (win ? k.all : k.any) out.push(i);
-    const w = ctxM(); for (const g of [...ctxD().G, ...ctxD().A]) if (visible(g) && !g.dir && g.t !== 'sec') { const s = toScreen(M4.pt(w, g.p)); if (s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1) out.push(g); }
+    const w = ctxM(); for (const g of [...ctxD().G, ...ctxD().A]) if (visible(g) && !g.dir && g.t !== 'sec') { const s = toScreen(M4.pt(w, g.p)); if ((cam.ortho || s[2] > 0) && s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1) out.push(g); }
     return out;
   },
   draw() { if (!this.box) return; const a = this.a, b = this.box, win = b.x > a.x; ov.strokeStyle = '#008f99'; ov.fillStyle = 'rgba(0,143,153,.08)'; ov.lineWidth = 1; ov.setLineDash(win ? [] : [5, 4]); ov.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); ov.strokeRect(a.x + .5, a.y + .5, b.x - a.x, b.y - a.y); ov.setLineDash([]); },
@@ -211,7 +215,7 @@ T.rect = {
   click(e) { if (!this.a) { this.a = this.q.p; this.f = autoN(this.q); inf.lock = null; this.move(e); } else this.put(this.r); setHint(hintOf()); },
   put(r) { if (Math.abs(r.x) < EPS || Math.abs(r.y) < EPS) return; const c = this.pts(r); if (attempt('Rectangle', d => drawSegs(d, c.map((p, i) => ({ p: loc(p), q: loc(c[(i + 1) % 4]) })), vdir()))) this.last = r; this.a = null; },
   pts: r => [r.a, mad(r.a, r.u, r.x), add(mad(r.a, r.u, r.x), mul(r.w, r.y)), mad(r.a, r.w, r.y)],
-  enter(s) { const v = splitVals(s).map(parseLen), r = this.a ? this.r : this.last; if (!r || v.some(x => !isFinite(x)) || !v.length) return false; const n = { ...r, x: (Math.sign(r.x) || 1) * v[0], y: (Math.sign(r.y) || 1) * (v[1] ?? v[0]) }; if (!this.a) { doUndo(); } this.put(n); return true; },
+  enter(s) { const v = splitVals(s).map(parseLen), r = this.a ? this.r : this.last; if (!r || v.some(x => !isFinite(x)) || !v.length) return false; const n = { ...r, x: (Math.sign(r.x) || 1) * v[0], y: (Math.sign(r.y) || 1) * (v[1] ?? v[0]) }; if (!this.a) { if (J.done.at(-1)?.label !== 'Rectangle') return false; doUndo(); } this.put(n); return true; },
   draw() { if (this.a && this.r) { const c = this.pts(this.r); poly2(c, '#222', 1.3); if (this.q.label === 'Square' || this.q.label === 'Golden section') line2(c[0], c[2], '#666', 1, [3, 4]); } mark(this.q); },
 };
 // n points on a circle round c, in the plane of u and w.
@@ -226,7 +230,7 @@ const mkRound = (name, key, n0, soft) => ({
   },
   click(e) { if (!this.a) { this.a = this.q.p; this.f = this.n || autoN(this.q); inf.lock = null; this.move(e); } else this.put(this.r); setHint(hintOf()); },
   put(r) { if (r.r < EPS * 5) return; const P = ring(r.c, r.u, cross(r.n, r.u), r.r, this.n0), curve = soft ? { c: loc(r.c), r: r.r } : null; if (attempt(name, d => drawSegs(d, P.map((p, i) => ({ p: loc(p), q: loc(P[(i + 1) % P.length]), curve })), vdir()))) this.last = r; this.a = null; },
-  enter(s) { const m = s.match(/^\s*(\d+)\s*s\s*$/i); if (m) { this.n0 = Math.max(3, Math.min(360, +m[1])); if (!this.a && this.last && J.done.at(-1)?.label === name) { doUndo(); this.put(this.last); } setHint(hintOf()); return true; } const l = parseLen(s), r = this.a ? this.r : this.last; if (!r || !(l > 0)) return false; if (!this.a) doUndo(); this.put({ ...r, r: l }); return true; },
+  enter(s) { const m = s.match(/^\s*(\d+)\s*s\s*$/i); if (m) { this.n0 = Math.max(3, Math.min(360, +m[1])); if (!this.a && this.last && J.done.at(-1)?.label === name) { doUndo(); this.put(this.last); } setHint(hintOf()); return true; } const l = parseLen(s), r = this.a ? this.r : this.last; if (!r || !(l > 0)) return false; if (!this.a) { if (J.done.at(-1)?.label !== name) return false; doUndo(); } this.put({ ...r, r: l }); return true; },
   draw() { if (this.a && this.r) { poly2(ring(this.r.c, this.r.u, cross(this.r.n, this.r.u), Math.max(this.r.r, EPS), this.n0), axCol(this.r.n), 1.3); line2(this.a, this.q.p, '#666', 1, [3, 4]); } else if (this.q) poly2(ring(this.q.p, basis(this.g)[0], basis(this.g)[1], pxAt(this.q.p) * 14, this.n0), axCol(this.g), 1); mark(this.q); },
 });
 T.circle = mkRound('Circle', 'C', 24, true); T.polygon = mkRound('Polygon', 'G', 6, false);
@@ -255,9 +259,9 @@ T.arc = {
   click() { if (!this.a) { this.a = this.q.p; this.f = autoN(this.q); inf.lock = null; } else if (!this.b) { if (dist(this.a, this.q.p) > EPS) this.setB(this.q.p); } else this.put(this.h); setHint(hintOf()); },
   put(h) { const { P, r, c } = arcPts(this.a, this.b, this.pn, h, this.k), curve = { c: r ? loc(c) : null, r }, S = { a: this.a, b: this.b, pn: this.pn, h }; if (attempt('Arc', d => drawSegs(d, P.slice(1).map((p, i) => ({ p: loc(P[i]), q: loc(p), curve })), vdir()))) this.last = S; this.a = this.b = null; },
   enter(s) {
-    let m = s.match(/^\s*(\d+)\s*s\s*$/i); if (m) { this.k = Math.max(2, Math.min(200, +m[1])); if (!this.a && this.last) { doUndo(); Object.assign(this, this.last); this.put(this.last.h); } return true; }
+    let m = s.match(/^\s*(\d+)\s*s\s*$/i); if (m) { this.k = Math.max(2, Math.min(200, +m[1])); if (!this.a && this.last && J.done.at(-1)?.label === 'Arc') { doUndo(); Object.assign(this, this.last); this.put(this.last.h); } return true; }
     m = s.match(/^(.+)r\s*$/i); const l = parseLen(m ? m[1] : s); if (!isFinite(l)) return false; if (this.a && !this.b) { const d = sub(this.q.p, this.a); if (len(d) < EPS) return false; this.setB(mad(this.a, norm(d), l)); setHint(hintOf()); return true; }
-    if (!this.a) { if (!this.last) return false; doUndo(); Object.assign(this, this.last); } const c = dist(this.a, this.b), sg = Math.sign(this.h) || 1; let h = l; if (m) { if (l < c / 2) { toast('That radius is too small for this chord.'); return true; } h = l - Math.sqrt(l * l - c * c / 4); } this.put(sg * h); return true;
+    if (!this.a) { if (!this.last || J.done.at(-1)?.label !== 'Arc') return false; doUndo(); Object.assign(this, this.last); } const c = dist(this.a, this.b), sg = Math.sign(this.h) || 1; let h = l; if (m) { if (l < c / 2) { toast('That radius is too small for this chord.'); return true; } h = l - Math.sqrt(l * l - c * c / 4); } this.put(sg * h); return true;
   },
   draw() { if (this.a && !this.b) line2(this.a, this.q.p, this.q.line ? this.q.col : '#222', 1.3); if (this.b) { poly2(arcPts(this.a, this.b, this.pn, this.h || 0, this.k).P, '#222', 1.5, false); line2(this.a, this.b, '#888', 1, [3, 4]); } mark(this.q); },
 };
@@ -328,7 +332,7 @@ const mover = {
 // snap to themselves.
 T.move = {
   ...mover, name: 'Move', key: 'M', label: 'Distance', cursor: 'move', hint: () => T.move.a ? 'Click where it should go, or type a distance. Ctrl or Option makes a copy.' : 'Click a point to pick up from. After a copy, type x5 or /5 for a row of them.',
-  on(ents) { this.stop(); if (ents) { this.ents = ents.list; this.a = ents.at; this.fresh = ents.list; this.live = true; } }, off() { this.stop(); this.fresh = null; }, from() { return this.a; },
+  on(ents) { this.stop(); if (ents) { this.ents = ents.list; this.a = ents.at; this.fresh = ents.list; this.live = true; } }, off() { this.stop(); this.settle(); }, from() { return this.a; },
   move(e) {
     if (!this.a) { this.q = infer(e.x, e.y); if (!M.sel.size) { const g = grab(e); M.hover = g[0]?.k === 'f' ? g[0] : null; redraw(); } return; }
     if (J.cur) rollback(); this.q = infer(e.x, e.y, { from: this.a, skip: c => c.v && this.own?.has(c.v.v) || c.e && this.own?.has(c.e.e) }); this.redo();
@@ -338,7 +342,9 @@ T.move = {
     if (!this.a) { const g = grab(e); if (!g.length) return; this.keepSel = M.sel.size > 0; this.ents = g; this.a = this.q.p; this.live = true; M.hover = null; inf.lock = null; this.own = new Set(); const c = closure(g.filter(x => x.k !== 'v')); if (g[0].k === 'i' || g[0].k !== 'v') { for (const v of c.V) this.own.add(v); for (const x of c.E) this.own.add(x); } if (g[0].k === 'v') { this.own.add(g[0]); } }
     else this.put(sub(this.q.p, this.a)); setHint(hintOf());
   },
-  put(v) { if (len(v) > EPS) this.run('Move', t => M4.move(mul(v, t))); else this.stop(); inf.lock = null; },
+  // Something pasted was left where it is, without a final click: unpack it there, as the same undo step.
+  settle() { const i = this.unpack, own = J.done.at(-1) === this.step; this.unpack = this.fresh = this.step = null; if (!i || !ctxD().I.has(i)) return; let r = []; if (attempt('Explode', d => { r = explode(d, i); })) { select(r.filter(alive)); if (own) mergeSteps(2, 'Paste'); } },
+  put(v) { if (len(v) > EPS || this.fresh) this.run('Move', t => M4.move(mul(v, t))); else this.stop(); inf.lock = null; },
   enter(s) { if (!this.a) { if (this.again(s)) return true; const l = parseLen(s), p = this.last; if (!isFinite(l) || !p || !this.dir || J.done.at(-1)?.label !== 'Move') return false; doUndo(); this.ents = p.ents; this.copy = p.copy; const d = this.dir; this.run('Move', t => M4.move(mul(d, l * t))); return true; } const c = parsePt(s); if (c) { this.put(c.rel ? c.v : sub(c.v, this.a)); return true; } const l = parseLen(s); if (!isFinite(l) || !this.v || len(this.v) < EPS) return false; this.put(mul(norm(this.v), l)); return true; },
   draw() { if (!this.q) return; if (this.a) { if (this.v && len(this.v) > EPS) this.dir = norm(this.v); line2(this.a, this.q.p, this.q.line ? this.q.col : '#444', 1.3, [4, 3]); } mark(this.q); },
 };
@@ -422,7 +428,7 @@ T.follow = {
     if (e.cmd) { const f = pick(e.x, e.y, { face: true }).ent; if (f?.k === 'f' && f !== this.f) { this.path = [...edgesOf([f.loops[0]])]; select(this.path); } return; } const ne = nearEdge(e.x, e.y, 14, x => x.act && !this.f.es.includes(x.e)); if (!ne) return; const g = ne.e, i = this.path.indexOf(g); if (i >= 0) this.path.length = i + 1; else if (!this.path.length || chain([...this.path, g])) this.path.push(g); else if (this.path.length === 1) this.path = [g]; else return; select(this.path);
   },
   click() {
-    if (!this.f) { const f = M.hover; if (!f) return; const E = new Set(this.pre.filter(x => x.k === 'e')); if (!E.size) for (const x of this.pre) if (x.k === 'f' && x !== f) edgesOf([x.loops[0]]).forEach(e => E.add(e)); if (E.size) return this.put(f, [...E]); this.f = f; M.hover = null; M.sel.clear(); redraw(); setHint(hintOf()); return; }
+    if (!this.f) { const f = M.hover; if (!f) return; const E = new Set(this.pre.filter(x => x.k === 'e' && alive(x))); if (!E.size) for (const x of this.pre.filter(alive)) if (x.k === 'f' && x !== f) edgesOf([x.loops[0]]).forEach(e => E.add(e)); if (E.size) return this.put(f, [...E]); this.f = f; M.hover = null; M.sel.clear(); redraw(); setHint(hintOf()); return; }
     if (this.path.length) this.put(this.f, this.path);
   },
   put(f, p) { M.sel.clear(); M.hover = null; attempt('Follow Me', d => followMe(d, f, p) || undefined); this.f = null; this.path = []; this.pre = []; setHint(hintOf()); redraw(); },
@@ -490,23 +496,39 @@ T.look = { name: 'Look around', label: 'Eye height', cursor: 'all-scroll', drag:
 T.walk = { name: 'Walk', label: 'Eye height', cursor: 'all-scroll', drag: true, always: true, hint: 'Hold the button and move up to walk forward, sideways to turn. Type an eye height.', on() { cam.ortho = false; setVcb('Eye height', fmt(eyeH)); }, down(e) { saveCam(); this.a = this.b = e; this.t = performance.now(); const f = norm([mats.f[0], mats.f[1], 0.0001]); cam.eye[2] = eyeH; cam.target = mad(cam.eye, f, 4000); this.step(); }, step() { if (!this.a) return; const n = performance.now(), dt = Math.min(.05, (n - this.t) / 1000); this.t = n; const dx = this.b.x - this.a.x, dy = this.a.y - this.b.y, f = norm([mats.f[0], mats.f[1], 0]); const R = M4.rot(cam.eye, [0, 0, 1], -dx * .004 * dt), v = mul(f, dy * 30 * dt); cam.target = add(M4.pt(R, cam.target), v); cam.eye = add(cam.eye, v); camMoved(); requestAnimationFrame(() => this.step()); }, move(e) { if (this.a) this.b = e; }, up() { this.a = null; }, off() { this.a = null; }, enter: setEye, draw() { if (this.a) { ov.strokeStyle = '#222'; ov.lineWidth = 1.5; ov.beginPath(); ov.moveTo(this.a.x - 7, this.a.y); ov.lineTo(this.a.x + 7, this.a.y); ov.moveTo(this.a.x, this.a.y - 7); ov.lineTo(this.a.x, this.a.y + 7); ov.stroke(); } } };
 
 // ───────────────────────── commands ─────────────────────────
+// Put down whatever a tool is holding before a command changes the model: otherwise the tool would go on
+// moving things that are no longer there. A paste stays where it is; anything else goes back.
+function letGo() {
+  if (tool === T.move && T.move.fresh) return T.move.off();
+  if (J.cur || tool.live || [T.push, T.offset, T.follow].includes(tool) && tool.f || tool === T.rotate && tool.c || tool === T.smoove && tool.c || tool === T.stamp && tool.k) tool.cancel?.();
+}
 // Join the last n undo steps into one.
 function mergeSteps(n, label) { const l = J.done.splice(-n).flat(); l.label = label; J.done.push(l); }
 // Step into a group. A plain group that has been copied is separated from its copies first; components
 // stay linked.
-function enterGroup(i) { if (i.lock) return toast('This is locked. Right-click it and choose Unlock first.'); if (i.def.comp === false) { let n = 0; const walk = d => { for (const x of d.I) { if (x.def === i.def) n++; walk(x.def); } }; walk(M.root); if (n > 1) { begin(); setP(ctxD(), i, 'def', cloneDef(i.def)); finish('Separate group'); } } M.path.push(i); M.sel.clear(); changed(); }
+function enterGroup(i) { if (i.lock) return toast(LOCKED); letGo(); separate(i); M.path.push(i); M.sel.clear(); changed(); }
+const LOCKED = 'This is locked. Right-click it and choose Unlock first.';
+// i must be in the group being edited. Each instance counts once, however often its parent is placed.
+const isShared = i => { let n = 0; if (!i.def.comp) for (const d of new Set([M.root, ...usedDefs().keys()])) for (const x of d.I) if (x.def === i.def) n++; return n > 1; };
+function separate(i) { if (isShared(i)) { begin(); setP(ctxD(), i, 'def', cloneDef(i.def)); finish('Separate group'); } }
+// Open the groups in path one by one, as double-clicking would, and return what leaf has become: a
+// separated group holds new copies of its contents, in the same order.
+function stepInto(path, leaf) { if (path.some(i => i.lock)) return toast(LOCKED); letGo(); const L = [...path, leaf]; M.path = []; path.forEach((_, n) => { const i = L[n], k = [...i.def.I].indexOf(L[n + 1]); separate(i); L[n + 1] = [...i.def.I][k]; M.path.push(i); }); return L.at(-1); }
 function leaveGroup() { const i = M.path.pop(); if (!i) return; if (i.def.empty && ctxD().I.has(i)) { begin(); delX(ctxD(), 'I', i); finish('Remove empty group'); M.sel.clear(); } else M.sel = new Set([i]); changed(); }
 const selOf = k => [...M.sel].filter(x => k.includes(x.k));
 let clip_ = null;
+// True when a definition in a snapshot is, or contains, a group that is open now. Putting it there would
+// make the group contain itself.
+const holdsOpen = s => { const seen = new Set(), go = d => { if (M.path.some(i => i.def === d)) return true; if (seen.has(d)) return false; seen.add(d); return [...d.I].some(i => go(i.def)); }; return s.i.some(i => go(i.def)) && (toast('A group cannot be placed inside itself. Close it first.'), true); };
 // Commands from the menus and the right-click menu. All work on the current selection.
 const Cmd = {
   del() { if (M.sel.size) { const l = [...M.sel]; M.sel.clear(); attempt('Delete', d => eraseEnts(d, l)); } },
   all() { const d = ctxD(); select(everything(d).filter(x => visible(x) && x.t !== 'sec')); }, none() { select([]); },
   copy() { if (!M.sel.size) return false; const s = snapshot([...M.sel]); clip_ = { s, m: ctxM() }; toast('Copied'); return true; },
   cut() { if (Cmd.copy()) { const l = [...M.sel].filter(x => !x.lock); M.sel.clear(); attempt('Cut', d => removeEnts(d, l)); } },
-  paste(inPlace) { if (!clip_) return toast('Nothing has been copied yet.'); const m = M4.mul(M4.inv(ctxM()), clip_.m); let r; if (inPlace === true) { if (attempt('Paste', d => { r = paste(d, clip_.s, m); })) select(r); return; } const b = mkBB(); clip_.s.v.forEach(p => bbAdd(b, M4.pt(clip_.m, p))); clip_.s.i.forEach(i => { const c = xfBB(defBB(i.def), M4.mul(clip_.m, i.m)); if (c[0] <= c[3]) { bbAdd(b, c.slice(0, 3)); bbAdd(b, c.slice(3)); } }); Cmd.place(clip_.s, m, b[0] <= b[3] ? b.slice(0, 3) : [0, 0, 0]); },
+  paste(inPlace) { if (!clip_) return toast('Nothing has been copied yet.'); if (holdsOpen(clip_.s)) return; const m = M4.mul(M4.inv(ctxM()), clip_.m); let r; if (inPlace === true) { if (attempt('Paste', d => { r = paste(d, clip_.s, m); })) select(r); return; } const b = mkBB(); clip_.s.v.forEach(p => bbAdd(b, M4.pt(clip_.m, p))); clip_.s.i.forEach(i => { const c = xfBB(defBB(i.def), M4.mul(clip_.m, i.m)); if (c[0] <= c[3]) { bbAdd(b, c.slice(0, 3)); bbAdd(b, c.slice(3)); } }); Cmd.place(clip_.s, m, b[0] <= b[3] ? b.slice(0, 3) : [0, 0, 0]); },
   place(s, m, at) { // drop something in and carry it with the Move tool; Esc removes it again
-    const D = new Def(''), hold = J.cur; J.cur = null; paste(D, s, M4.id()); J.cur = hold; const one = s.i.length === 1 && !s.v.length; let r; if (!attempt('Paste', d => { r = one ? [addX(d, 'I', { ...s.i[0], m: M4.mul(m, s.i[0].m) })] : [addX(d, 'I', mkInst(D, m, { name: 'Pasted' }))]; })) return; select(r); setTool('move', { list: r, at }); if (!one) T.move.unpack = r[0]; },
+    if (holdsOpen(s)) return; if (T.move.fresh) { T.move.stop(); T.move.settle(); } const D = new Def(''), hold = J.cur; J.cur = null; paste(D, s, M4.id()); J.cur = hold; const one = s.i.length === 1 && !s.v.length; let r; if (!attempt('Paste', d => { r = one ? [addX(d, 'I', { ...s.i[0], m: M4.mul(m, s.i[0].m) })] : [addX(d, 'I', mkInst(D, m, { name: 'Pasted' }))]; })) return; select(r); setTool('move', { list: r, at }); T.move.step = J.done.at(-1); if (!one) T.move.unpack = r[0]; },
   group(comp) { const l = [...M.sel]; if (!l.length) return toast('Select something to group first.'); const go = name => { let i; if (attempt(comp ? 'Make component' : 'Make group', d => { i = makeInstance(d, l, name, !!comp); })) { select([i]); setTool('select'); } }; comp ? ask({ title: 'Make component', text: 'Edits to one copy of a component change all of them.', fields: [{ id: 'n', label: 'Name', value: 'Component ' + (defSeq + 1) }], ok: 'Make component' }).then(r => r && go(r.n || 'Component')) : go('Group'); },
   explode() { const l = selOf('i').filter(i => !i.lock); if (!l.length) return toast('Select an unlocked group or component to explode.'); const r = []; attempt('Explode', d => { for (const i of l) r.push(...explode(d, i)); }); select(r.filter(alive)); },
   unique() { const l = selOf('i').filter(i => i.def.comp); if (l.length) attempt('Make unique', d => { for (const i of l) { const D = cloneDef(i.def); D.name += ' copy'; setP(d, i, 'def', D); } }); },
@@ -521,6 +543,8 @@ const Cmd = {
   intersect() { const F = selOf('f'), all = [...ctxD().F], A = F.length ? F : all; if (!all.length) return toast('There are no faces here to intersect.'); if (A.length * all.length > 4e7) return toast('Select fewer faces first.'); const s = crossSegs(A, all); const near = []; const W = M4.inv(ctxM()); eachInstance((d, m, act) => { if (d === ctxD() || !d.F.size) return; const l = M4.mul(W, m), t = new Def(), h = J.cur; J.cur = null; paste(t, snapshot(everything(d).filter(x => x.k !== 'i')), l); J.cur = h; near.push(...t.F); }); s.push(...crossSegs(A, near)); if (!s.length) return toast('Nothing here crosses.'); attempt('Intersect', d => { drawSegs(d, s, vdir()); }); },
   noguides() { attempt('Erase guides', d => { for (const g of [...d.G]) delX(d, 'G', g); }); },
 };
+// Scale keeps handles round the selection, so it looks again once a command has changed things.
+for (const k of ['del', 'cut', 'group', 'explode', 'unique', 'reverse', 'orient', 'hide', 'unhide', 'soften', 'flip', 'intersect', 'noguides']) { const f = Cmd[k]; Cmd[k] = (...a) => { letGo(); const r = f(...a); if (tool === T.scale) T.scale.reset(); return r; }; }
 // 3D text: draw the words big on a hidden canvas, trace the outlines, then push them up like any other face
 function traceText(text, font, bold) {
   const H = 200, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), f = `${bold ? 'bold ' : ''}${H}px ${font}`, L = text.split('\n'); g.font = f; const W = c.width = Math.min(8000, Math.ceil(Math.max(...L.map(s => g.measureText(s).width))) + 60), h = c.height = Math.min(4000, L.length * H * 1.2 + 80);

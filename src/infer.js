@@ -67,7 +67,7 @@ const wpt = i => [snap.P[i * 3], snap.P[i * 3 + 1], snap.P[i * 3 + 2]];
 function seen(p) { // not hidden behind a face
   if (clipped(p)) return false; if (M.style.xray || M.style.face < 0) return true;
   const s = toScreen(p); if (s[2] <= 0 && !cam.ortho) return false;
-  const o = cam.ortho ? mad(p, mats.f, -mats.d * 6) : cam.eye, L = dist(o, p), h = raycast(o, norm(sub(p, o)), L); return !h || h.t > L * (1 - 1e-4) - .05;
+  const o = cam.ortho ? mad(p, mats.f, Math.min(mats.lo, 0) - s[2] - mats.d * 6) : cam.eye, L = dist(o, p), h = raycast(o, norm(sub(p, o)), L); return !h || h.t > L - (cam.ortho ? mats.d * 6 : L) * 1e-4 - .05;
 }
 function lineRay(p, d, r) { // point on line p+d nearest a ray
   const w = sub(p, r.o), a = dot(d, d), b = dot(d, r.d), c = dot(r.d, r.d), e = dot(d, w), f = dot(r.d, w), D = a * c - b * b; if (D < 1e-10 * a * c) return null;
@@ -81,9 +81,10 @@ function lineScreen(p, d, x, y) { // pixel distance from the cursor to a 3-D lin
 function nearEdge(x, y, R, pred) { // closest visible edge under the cursor
   const { S, es } = snapData(), hits = [];
   for (const e of es) {
-    if (pred && !pred(e)) continue; const a = e.a * 3, b = e.b * 3; if (!cam.ortho && (S[a + 2] <= 1 || S[b + 2] <= 1)) { if (S[a + 2] <= 1 && S[b + 2] <= 1) continue; const A = wpt(e.a), B = wpt(e.b), d = lineScreen(A, sub(B, A), x, y); if (d < R) hits.push([d, e]); continue; }
-    if (e.e.soft && !M.showHidden) continue;
-    const ax = S[a], ay = S[a + 1], bx = S[b], by = S[b + 1]; if (Math.min(ax, bx) > x + R || Math.max(ax, bx) < x - R || Math.min(ay, by) > y + R || Math.max(ay, by) < y - R) continue;
+    if (e.e.soft && !M.showHidden || pred && !pred(e)) continue; const a = e.a * 3, b = e.b * 3; let ax = S[a], ay = S[a + 1], bx = S[b], by = S[b + 1];
+    // An end behind the camera has no place on the screen: use the point where the edge comes into view.
+    if (!cam.ortho && (S[a + 2] <= 1 || S[b + 2] <= 1)) { const za = S[a + 2], zb = S[b + 2]; if (za <= 1 && zb <= 1) continue; const q = toScreen(lerp(wpt(e.a), wpt(e.b), (1 - za) / (zb - za))); if (za <= 1) { ax = q[0]; ay = q[1]; } else { bx = q[0]; by = q[1]; } }
+    if (Math.min(ax, bx) > x + R || Math.max(ax, bx) < x - R || Math.min(ay, by) > y + R || Math.max(ay, by) < y - R) continue;
     const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0, d = Math.hypot(ax + dx * t - x, ay + dy * t - y); if (d < R) hits.push([d, e]);
   }
   hits.sort((p, q) => p[0] - q[0]);

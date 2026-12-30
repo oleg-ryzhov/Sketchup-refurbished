@@ -324,6 +324,16 @@ function splitEdge(d, e, v) {
 }
 // Edges whose own box comes near bb: a cheap first pass before exact tests.
 const candidates = (d, bb) => { const r = []; for (const e of d.E) { const a = e.a.p, b = e.b.p; if (Math.min(a[0], b[0]) <= bb[3] + EPS && Math.max(a[0], b[0]) >= bb[0] - EPS && Math.min(a[1], b[1]) <= bb[4] + EPS && Math.max(a[1], b[1]) >= bb[1] - EPS && Math.min(a[2], b[2]) <= bb[5] + EPS && Math.max(a[2], b[2]) >= bb[2] - EPS) r.push(e); } return r; };
+// The same edges sorted into slices along the longest side of bb. near(a, b) gives those in the slices
+// that a–b reaches, so that a large move does not compare every edge with every other. more(list) adds
+// the edges that splitting has made.
+function edgeIndex(list, bb) {
+  const ax = [0, 1, 2].reduce((m, i) => bb[i + 3] - bb[i] > bb[m + 3] - bb[m] ? i : m, 0), n = Math.max(1, Math.min(256, Math.ceil(Math.sqrt(list.length)))), o = bb[ax], w = (bb[ax + 3] - o) / n || 1;
+  const S = Array.from({ length: n }, () => []), has = new Set(), at = x => Math.max(0, Math.min(n - 1, Math.floor((x - o) / w))), lo = (a, b) => at(Math.min(a[ax], b[ax]) - EPS), hi = (a, b) => at(Math.max(a[ax], b[ax]) + EPS);
+  const more = l => { for (const e of l) if (!has.has(e)) { has.add(e); for (let i = lo(e.a.p, e.b.p), k = hi(e.a.p, e.b.p); i <= k; i++) S[i].push(e); } }; more(list);
+  // An edge that lies in several slices is taken from the first one that both share.
+  return { more, near(a, b) { const r = [], l = lo(a, b), h = hi(a, b); for (let i = l; i <= h; i++) for (const e of S[i]) if (i === Math.max(l, lo(e.a.p, e.b.p))) r.push(e); return r; } };
+}
 function pinVertex(d, v, cand, changed) { // a vertex landing on an edge splits it
   for (let i = 0; i < cand.length; i++) {
     const e = cand[i]; if (!d.E.has(e) || e.a === v || e.b === v) continue;
@@ -643,15 +653,22 @@ function moveVerts(d, to, final = true) {
   for (const e of mine) { bbAdd(bb, e.a.p); bbAdd(bb, e.b.p); }
   const cand = candidates(d, bb);
   if (cand.some(e => !mine.has(e))) {
-    for (const v of to.keys()) if (d.V.has(v)) pinVertex(d, v, cand, changed);
-    for (let e of [...mine]) if (d.E.has(e)) for (const v of cutPoints(d, e.a, e.b, cand, changed)) {
-      if (!d.E.has(e)) break;
-      const b = e.b, s = splitEdge(d, e, v); changed.add(s[0]).add(s[1]); cand.push(s[0], s[1]); e = findEdge(v, b);
+    const ix = edgeIndex(cand, bb);
+    for (const v of to.keys()) if (d.V.has(v)) { const l = ix.near(v.p, v.p); pinVertex(d, v, l, changed); ix.more(l); }
+    for (let e of [...mine]) if (d.E.has(e)) {
+      const l = ix.near(e.a.p, e.b.p), cuts = cutPoints(d, e.a, e.b, l, changed); ix.more(l);
+      for (const v of cuts) { if (!d.E.has(e)) break; const b = e.b, s = splitEdge(d, e, v); changed.add(s[0]).add(s[1]); ix.more(s); e = findEdge(v, b); }
     }
   }
+  // A moved face may now lie in one plane with a face that stayed, and join it. For faces that moved as
+  // a whole each plane is rebuilt once, however many there are; stretched ones are looked at one by one.
+  const still = [...d.F].filter(g => !fs.has(g)), near = still.filter(g => bbHit(plane(g).bb, bb)), done = new Map();
   for (const f of [...fs]) if (d.F.has(f)) {
-    if (plane(f).a < 1e-6) { delF(d, f); continue; }
-    const c = plane(f); for (const g of d.F) if (!fs.has(g) && onPlane(g, c.n, c.d)) { replan(d, c.n, c.d); break; }
+    const c = plane(f); if (c.a < 1e-6) { delF(d, f); continue; }
+    if (old.has(f)) { if (still.some(g => d.F.has(g) && onPlane(g, c.n, c.d))) replan(d, c.n, c.d); continue; }
+    const s = c.n.find(x => Math.abs(x) > 1e-3) < 0 ? -1 : 1, k = [...c.n.map(x => Math.round(x * s * 2000) || 0), Math.round(c.d * s * 2)].join(), l = done.get(k) || done.set(k, []).get(k);
+    let q = l.find(q => onPlane(f, q.n, q.d)); if (!q) l.push(q = { n: c.n, d: c.d, ok: false, R: near.filter(g => d.F.has(g) && onPlane(g, c.n, c.d)) });
+    if (!q.ok && q.R.some(g => d.F.has(g) && bbHit(plane(g).bb, c.bb))) { q.ok = true; replan(d, c.n, c.d); }
   }
   if (changed.size) for (const p of planesOf([...changed].filter(e => d.E.has(e)))) replan(d, p.n, p.d);
 }
@@ -866,7 +883,7 @@ function snapshot(ents) {
   return {
     v: [...c.V].map(v => v.p), e: [...c.E].map(e => ({ a: ix.get(e.a), b: ix.get(e.b), soft: e.soft, smooth: e.smooth, hid: e.hid, curve: e.curve, layer: e.layer })),
     f: [...c.F].map(f => ({ l: f.loops.map(L => L.map(v => ix.get(v))), mat: f.mat, back: f.back, hid: f.hid, layer: f.layer, uv: f.uv })),
-    i: c.I.map(i => ({ ...i, lock: false })), g: c.G.map(g => ({ ...g })), a: c.A.map(a => ({ ...a })),
+    i: c.I.map(i => ({ ...i, lock: false })), g: c.G.map(g => ({ ...g })), a: c.A.map(a => ({ ...a, sid: undefined })), // a copied section plane is a new one
   };
 }
 // Guides and annotations under a transform.

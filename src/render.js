@@ -128,7 +128,9 @@ function toScreen(p) {
 // A pixel becomes a ray: o origin, d direction.
 function rayAt(x, y) {
   const a = (x / view.w * 2 - 1) * mats.th * mats.asp, b = (1 - y / view.h * 2) * mats.th;
-  if (cam.ortho) return { o: add(mad(cam.eye, mats.f, -mats.d * 4), add(mul(mats.r, a * mats.d), mul(mats.u, b * mats.d))), d: mats.f };
+  // In parallel projection the ray starts behind the nearest corner of the model, since everything
+  // there is drawn too.
+  if (cam.ortho) return { o: add(mad(cam.eye, mats.f, Math.min(mats.lo, -mats.d * 4) - 1000), add(mul(mats.r, a * mats.d), mul(mats.u, b * mats.d))), d: mats.f };
   return { o: cam.eye, d: norm(add(mats.f, add(mul(mats.r, a), mul(mats.u, b)))) };
 }
 const pxAt = p => 2 * mats.th * (cam.ortho ? mats.d : Math.max(1, dot(sub(p, cam.eye), mats.f))) / view.h; // mm per pixel there

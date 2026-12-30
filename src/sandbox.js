@@ -9,15 +9,17 @@
 const ekey = (a, b) => (a < b ? a * 1e7 + b : b * 1e7 + a), upAx = [0, 0, 1];
 function tinOf(d) { // → points, triangles and which edges are softened
   const P = [], ix = new Map(), T3 = [], soft = new Set(), hard = new Set(), id = v => { let i = ix.get(v); if (i === undefined) { ix.set(v, i = P.length); P.push(v.p); } return i; };
-  for (const e of d.E) { const k = ekey(id(e.a), id(e.b)); e.soft ? soft.add(k) : hard.add(k); }
+  for (const e of d.E) if (e.f.size) { const k = ekey(id(e.a), id(e.b)); e.soft ? soft.add(k) : hard.add(k); }
   for (const f of d.F) { const t = tris(f); for (let i = 0; i < t.length; i += 3) { const v = [id(t[i]), id(t[i + 1]), id(t[i + 2])]; T3.push({ v, mat: f.mat, back: f.back }); for (let j = 0; j < 3; j++) { const k = ekey(v[j], v[(j + 1) % 3]); if (!hard.has(k)) soft.add(k); } } }
   return { P, T: T3, soft };
 }
-function tinDef(name, { P, T: T3, soft }) {
-  const D = new Def(name), hold = J.cur; J.cur = null;
+// from is the definition being replaced: whatever is in it besides the surface moves over.
+function tinDef(name, { P, T: T3, soft }, from) {
+  const D = new Def(name, !!from?.comp), hold = J.cur; J.cur = null;
   try {
     const V = P.map(p => addV(D, p)); for (const t of T3) { const [a, b, c] = t.v.map(i => V[i]); if (a === b || b === c || a === c || len(cross(sub(b.p, a.p), sub(c.p, a.p))) < 1e-3) continue; for (let j = 0; j < 3; j++) { const s = soft === true || soft.has(ekey(t.v[j], t.v[(j + 1) % 3])); addE(D, V[t.v[j]], V[t.v[(j + 1) % 3]], { soft: s, smooth: s }); } addF(D, [[a, b, c]], t); }
     for (const v of [...D.V]) delV(D, v);
+    if (from) { for (const e of from.E) if (!e.f.size) addE(D, addV(D, e.a.p), addV(D, e.b.p), e); for (const k of ['I', 'G', 'A']) for (const x of from[k]) D[k].add(x); }
   } finally { J.cur = hold; } return D;
 }
 // Joins scattered points into well-shaped triangles: no point lies inside the circle round any
@@ -44,8 +46,12 @@ const hull = P => { const S = [...P].sort((a, b) => a[0] - b[0] || a[1] - b[1]),
 // Adds points along a line so that no gap is longer than g.
 const dense = (L, g, close = true) => { const r = []; L.forEach((a, i) => { r.push(a); if (!close && i === L.length - 1) return; const b = L[(i + 1) % L.length], n = Math.ceil(dist(a, b) / g); for (let k = 1; k < n; k++) r.push(lerp(a, b, k / n)); }); return r; };
 // the terrain under the cursor: a group (or component) that is not itself made of groups
-function terrainAt(e) { const r = rayAt(e.x, e.y), h = raycast(r.o, r.d); if (!h) return null; if (!h.child || !h.child.def.F.has(h.f)) return { loose: true }; const m = M4.mul(ctxM(), h.child.m); return { i: h.child, p: h.p, m, inv: M4.inv(m), hit: h }; }
-const needTerrain = t => t?.loose && toast('Terrain tools work on a group. Select the surface and choose Edit > Make group first.');
+function terrainAt(e) { const r = rayAt(e.x, e.y), h = raycast(r.o, r.d); if (!h) return null; if (!h.child || !h.child.def.F.has(h.f)) return { loose: true }; if (h.child.lock) return { loose: true, lock: true }; const m = M4.mul(ctxM(), h.child.m); return { i: h.child, p: h.p, m, inv: M4.inv(m), hit: h }; }
+// Give a terrain a new mesh, in every copy when it is a component.
+const setTin = (i, D) => { const old = i.def, c = ctxD(); if (!old.comp) return setP(c, i, 'def', D); for (const d of new Set([M.root, ...usedDefs().keys()])) for (const x of d.I) if (x.def === old) setP(d, x, 'def', D); };
+// The definition to edit in place, inside an open step: a plain group that has copies gets its own first.
+const ownDef = i => { if (isShared(i)) setP(ctxD(), i, 'def', cloneDef(i.def)); return i.def; };
+const needTerrain = t => t?.loose && toast(t.lock ? LOCKED : 'Terrain tools work on a group. Select the surface and choose Edit > Make group first.');
 const triOnly = d => { for (const f of d.F) if (f.loops.length > 1 || f.loops[0].length > 3) return false; return true; };
 function worldSegs(ents) { // every edge of a selection, groups included, in world space
   const out = [], C = ctxM(), go = (d, m) => { for (const e of d.E) out.push([M4.pt(m, e.a.p), M4.pt(m, e.b.p)]); for (const i of d.I) go(i.def, M4.mul(m, i.m)); }, c = closure(ents);
@@ -53,7 +59,7 @@ function worldSegs(ents) { // every edge of a selection, groups included, in wor
 }
 // placeTin adds a new terrain to the model; swapTin replaces the mesh of an existing one.
 function placeTin(label, tin) { let i; attempt(label, d => { i = addX(d, 'I', mkInst(tinDef('Terrain', tin), M4.inv(ctxM()), { name: 'Terrain' })); }); if (i) { select([i]); setTool('select'); } return i; }
-const swapTin = (label, t, tin) => attempt(label, d => { const D = tinDef(t.i.def.name, { ...tin, P: tin.P }); D.comp = t.i.def.comp; setP(d, t.i, 'def', D); });
+const swapTin = (label, t, tin) => attempt(label, d => { setTin(t.i, tinDef(t.i.def.name, tin, t.i.def)); });
 
 // Terrain from selected contour lines: take points along them, one height for each spot, and join
 // them.
@@ -89,20 +95,22 @@ const ringOn = (tin, m, c, r, col) => { let prev = null; const inv = M4.inv(m); 
 // the rim, along a cosine curve. That is what makes the hill smooth.
 T.smoove = {
   name: 'Smoove', label: 'Radius', cursor: 'crosshair', r: 1500, hint() { return this.c ? 'Move up or down and click, or type a height. The edge of the circle stays put.' : 'Click a terrain to pull up a smooth hill or press a hollow. Type a radius first.'; },
-  on() { this.c = this.t = null; setVcb('Radius', fmt(this.r)); }, off() { abort(); this.c = null; }, cancel() { abort(); this.on(); redraw(); }, tin(d) { if (this.td !== d || this.tv !== d.ver) { this.td = d; this.tv = d.ver; this.tn = tinOf(d); } return this.tn; },
+  on() { this.c = this.t = null; setVcb('Radius', fmt(this.r)); }, off() { this.drop(); this.c = null; }, cancel() { this.drop(); this.on(); redraw(); },
+  // Take back the triangles made for a hill that was never finished.
+  drop() { abort(); if (this.merged && J.done.at(-1) === this.merged) { undo(); J.undone.pop(); cleanState(); changed(); } this.merged = null; }, tin(d) { if (this.td !== d || this.tv !== d.ver) { this.td = d; this.tv = d.ver; this.tn = tinOf(d); } return this.tn; },
   move(e) {
-    if (!this.c) { const t = terrainAt(e); this.t = t?.i ? t : null; this.lo = t?.loose; return; }
+    if (!this.c) { const t = terrainAt(e); this.t = t?.i ? t : null; this.lo = t; return; }
     const p = lineRay(this.c, upAx, rayAt(e.x, e.y)); if (!p) return; this.apply(niceLen(p[2] - this.c[2], pxAt(p)));
   },
   apply(h) { this.h = h; setVcb('Offset', fmt(h)); if (J.cur) rollback(); preview(() => this.lift(h)); reover(); },
   lift(h) { const { D, m, inv, W } = this; for (const [v, k] of W) moveV(D, v, M4.pt(inv, add(M4.pt(m, v.p), [0, 0, h * k]))); },
   click(e) {
-    if (this.c) return this.put(this.h || 0); if (!this.t) return needTerrain({ loose: this.lo }); const t = this.t; this.merged = false;
-    if (!triOnly(t.i.def)) { swapTin('Triangulate', t, tinOf(t.i.def)); this.merged = true; }
+    if (this.c) return this.put(this.h || 0); if (!this.t) return needTerrain(this.lo); const t = this.t; this.merged = null;
+    if (!triOnly(t.i.def)) { if (swapTin('Triangulate', t, tinOf(t.i.def))) this.merged = J.done.at(-1); } else if (isShared(t.i) && attempt('Separate group', () => { ownDef(t.i); })) this.merged = J.done.at(-1);
     const D = this.D = t.i.def; this.m = t.m; this.inv = t.inv; let b = Infinity, c = t.p; for (const v of D.V) { const p = M4.pt(t.m, v.p), l = dist(p, t.p); if (l < b) { b = l; c = p; } } this.W = [];
     for (const v of D.V) { const p = M4.pt(t.m, v.p), l = Math.hypot(p[0] - c[0], p[1] - c[1]) / this.r; if (l < 1) this.W.push([v, (Math.cos(Math.PI * l) + 1) / 2]); } this.c = c; this.h = 0; setHint(hintOf()); reover();
   },
-  put(h) { abort(); const c = this.c; this.c = null; if (Math.abs(h) > EPS) { attempt('Smoove', () => { this.lift(h); }); if (this.merged) mergeSteps(2, 'Smoove'); this.last = { c, h }; } this.t = null; setVcb('Radius', fmt(this.r)); setHint(hintOf()); reover(); },
+  put(h) { abort(); const c = this.c; this.c = null; if (Math.abs(h) > EPS && attempt('Smoove', () => { this.lift(h); })) { if (this.merged) mergeSteps(2, 'Smoove'); this.merged = null; this.last = { c, h }; } else this.drop(); this.t = null; setVcb('Radius', fmt(this.r)); setHint(hintOf()); reover(); },
   enter(s) { const l = parseLen(s); if (!isFinite(l)) return false; if (this.c) { this.put(this.h < 0 && l > 0 ? -l : l); return true; } if (!(l > 0)) return false; this.r = l; setVcb('Radius', fmt(l)); reover(); return true; },
   draw() { if (this.c) { for (const [v, k] of this.W) if (k > .02) { const s = toScreen(M4.pt(this.m, v.p)); ov.fillStyle = `rgba(200,104,26,${.25 + k * .75})`; ov.fillRect(s[0] - 2, s[1] - 2, 4, 4); } line2(this.c, add(this.c, [0, 0, this.h]), COL.axis[2], 1.5, [4, 3]); } else if (this.t) ringOn(this.tin(this.t.i.def), this.t.m, this.t.p, this.r, '#c8681a'); },
 };
@@ -128,7 +136,7 @@ T.stamp = {
     const hard = new Set(), rim = (a, c) => { for (let i = 0; i < c; i++) hard.add(ekey(a + i, a + (i + 1) % c)); }; rim(n, H.length);
     this.k = { hard, t, P, T: T3, n, z0, c: [...H[0].slice(0, 2), z0] }; this.z = z0; setHint(hintOf()); preview0(() => this.build(z0));
   },
-  build(z) { const { t, P, T: T3, n, hard } = this.k, D = tinDef(t.i.def.name, { P: P.map((p, i) => M4.pt(t.inv, i < n ? p : [p[0], p[1], z])), T: T3, soft: { has: k => !hard.has(k) } }); setP(ctxD(), t.i, 'def', D); },
+  build(z) { const { t, P, T: T3, n, hard } = this.k, D = tinDef(t.i.def.name, { P: P.map((p, i) => M4.pt(t.inv, i < n ? p : [p[0], p[1], z])), T: T3, soft: { has: k => !hard.has(k) } }, t.i.def); setTin(t.i, D); },
   enter(s) { const l = parseLen(s); if (!isFinite(l)) return false; if (this.k) { this.z = l; this.click(); return true; } if (l < 0) return false; this.skirt = l; setVcb('Offset', fmt(l)); return true; },
   draw() { if (this.k) line2(this.k.c, [this.k.c[0], this.k.c[1], this.z], COL.axis[2], 1.5, [4, 3]); },
 };
@@ -144,7 +152,7 @@ T.drape = {
     const { P, T: T3 } = tinOf(t.i.def), out = []; for (const s of this.S) { const [a, b] = s.map(p => M4.pt(t.inv, p)), dx = b[0] - a[0], dy = b[1] - a[1]; if (Math.hypot(dx, dy) < EPS) continue;
       for (const { v } of T3) { const q = v.map(i => P[i]); let t0 = 0, t1 = 1; const w = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]); if (Math.abs(w) < 1e-6) continue; for (let i = 0; i < 3 && t0 < t1; i++) { const c = q[i], d = q[(i + 1) % 3], ex = (d[0] - c[0]) * Math.sign(w), ey = (d[1] - c[1]) * Math.sign(w), s0 = ex * (a[1] - c[1]) - ey * (a[0] - c[0]), sd = ex * dy - ey * dx; if (Math.abs(sd) < 1e-9) { if (s0 < -1e-6) t1 = -1; } else { const u = -s0 / sd; sd > 0 ? t0 = Math.max(t0, u) : t1 = Math.min(t1, u); } }
         if (t1 - t0 < 1e-7) continue; const n = cross(sub(q[1], q[0]), sub(q[2], q[0])), k = dot(n, q[0]), at_ = u => { const x = a[0] + dx * u, y = a[1] + dy * u; return [x, y, (k - n[0] * x - n[1] * y) / n[2]]; }, A = at_(t0), B = at_(t1); if (dist(A, B) > EPS * 2) out.push({ p: A, q: B }); } }
-    if (!out.length) return toast('Those lines are not above that terrain.'); if (attempt('Drape', () => { const D = t.i.def; for (const e of new Set(drawSegs(D, out).per.flat())) if (e.soft && D.E.has(e)) { setP(D, e, 'soft', false); setP(D, e, 'smooth', false); } })) { select([]); setTool('select'); toast('Draped. Double-click the terrain to paint or edit the new shapes.'); }
+    if (!out.length) return toast('Those lines are not above that terrain.'); if (attempt('Drape', () => { const D = ownDef(t.i); for (const e of new Set(drawSegs(D, out).per.flat())) if (e.soft && D.E.has(e)) { setP(D, e, 'soft', false); setP(D, e, 'smooth', false); } })) { select([]); setTool('select'); toast('Draped. Double-click the terrain to paint or edit the new shapes.'); }
   }, draw() { mark(this.q); },
 };
 function refine(tin, hit) { // split chosen triangles in four, and their neighbours as needed to stay watertight
@@ -159,14 +167,16 @@ function refine(tin, hit) { // split chosen triangles in four, and their neighbo
 // Add detail: shares its radius with Smoove.
 T.detail = {
   name: 'Add detail', cursor: 'crosshair', label: 'Radius', hint: 'Click a terrain to make its triangles finer inside the circle. Type a radius. With a terrain selected first, a click refines all of it.', on() { setVcb('Radius', fmt(T.smoove.r)); }, tin: T.smoove.tin,
-  move(e) { const t = terrainAt(e); this.t = t?.i ? t : null; this.lo = t?.loose; }, enter(s) { const l = parseLen(s); if (!(l > 0)) return false; T.smoove.r = l; setVcb('Radius', fmt(l)); return true; },
+  move(e) { const t = terrainAt(e); this.t = t?.i ? t : null; }, enter(s) { const l = parseLen(s); if (!(l > 0)) return false; T.smoove.r = l; setVcb('Radius', fmt(l)); return true; },
   click(e) { const t = terrainAt(e); if (!t?.i) return needTerrain(t); const tin = tinOf(t.i.def), all = M.sel.has(t.i), c = M4.pt(t.inv, t.p), k = len(t.m.slice(0, 3)), r = T.smoove.r / k, hit = q => { if (all) return true; const g = mul(q.v.reduce((s, i) => add(s, tin.P[i]), [0, 0, 0]), 1 / 3); return Math.hypot(g[0] - c[0], g[1] - c[1]) < r || q.v.some(i => Math.hypot(tin.P[i][0] - c[0], tin.P[i][1] - c[1]) < r * .5) || inLoop(c[0], c[1], q.v.map(i => tin.P[i])); }; if (tin.T.length > 30000) return toast('This terrain is already very fine.'); const s = all; swapTin('Add detail', t, refine(tin, hit)); if (s) select([t.i]); },
   draw() { if (this.t && !M.sel.has(this.t.i)) ringOn(this.tin(this.t.i.def), this.t.m, this.t.p, T.smoove.r, '#c8681a'); },
 };
 // Flip edge: two triangles form a four-sided shape; run the dividing line along its other diagonal.
 T.flipedge = {
   name: 'Flip edge', cursor: 'pointer', hint: 'Click a line between two terrain triangles to run it the other way. Turn on View > Hidden geometry to see softened lines.', move(e) { this.e = nearEdge(e.x, e.y, 12, x => (x.child || x.act) && x.e.f.size === 2); },
-  click() { const x = this.e; if (!x) return toast('No line between two triangles here. View > Hidden geometry shows the softened ones.'); const e = x.e, d = x.child ? x.child.def : ctxD(), [f, g] = e.f; if (!d.E.has(e) || f.loops[0].length !== 3 || g.loops[0].length !== 3) return toast('Flip edge works between two triangles of a terrain.'); const c = f.loops[0].find(v => v !== e.a && v !== e.b), h = g.loops[0].find(v => v !== e.a && v !== e.b), s = (p, q, r) => (q.p[0] - p.p[0]) * (r.p[1] - p.p[1]) - (q.p[1] - p.p[1]) * (r.p[0] - p.p[0]);
-    if (findEdge(c, h) || s(c, h, e.a) * s(c, h, e.b) >= 0) return toast('This line cannot be flipped without folding the terrain.'); attempt('Flip edge', () => { const L = f.loops[0], i = L.indexOf(e.a), up = L[(i + 1) % 3] === e.b, P = { soft: e.soft, smooth: e.smooth }, t = { mat: f.mat, back: f.back, layer: f.layer }; delE(d, e); addE(d, c, h, P); addF(d, [up ? [e.a, h, c] : [e.a, c, h]], t); addF(d, [up ? [h, e.b, c] : [h, c, e.b]], t); }); this.e = null; },
+  click() { const x = this.e; if (x?.child?.lock) return toast(LOCKED); if (!x) return toast('No line between two triangles here. View > Hidden geometry shows the softened ones.'); const e = x.e, d = x.child ? x.child.def : ctxD(), [f, g] = e.f; if (!d.E.has(e) || f.loops[0].length !== 3 || g.loops[0].length !== 3) return toast('Flip edge works between two triangles of a terrain.'); const c = f.loops[0].find(v => v !== e.a && v !== e.b), h = g.loops[0].find(v => v !== e.a && v !== e.b), s = (p, q, r) => (q.p[0] - p.p[0]) * (r.p[1] - p.p[1]) - (q.p[1] - p.p[1]) * (r.p[0] - p.p[0]);
+    if (findEdge(c, h) || s(c, h, e.a) * s(c, h, e.b) >= 0) return toast('This line cannot be flipped without folding the terrain.'); attempt('Flip edge', () => { const D = x.child ? ownDef(x.child) : d; if (D !== d) return this.turn(D, findEdge(findV(D, e.a.p), findV(D, e.b.p))); this.turn(d, e); }); this.e = null; },
+  // Replace the line e and its two triangles in d.
+  turn(d, e) { const [f, g] = e.f, c = f.loops[0].find(v => v !== e.a && v !== e.b), h = g.loops[0].find(v => v !== e.a && v !== e.b), L = f.loops[0], i = L.indexOf(e.a), up = L[(i + 1) % 3] === e.b, P = { soft: e.soft, smooth: e.smooth }, t = { mat: f.mat, back: f.back, layer: f.layer }; delE(d, e); addE(d, c, h, P); addF(d, [up ? [e.a, h, c] : [e.a, c, h]], t); addF(d, [up ? [h, e.b, c] : [h, c, e.b]], t); },
   draw() { if (this.e) line2(this.e.A, this.e.B, '#c8681a', 3); },
 };
